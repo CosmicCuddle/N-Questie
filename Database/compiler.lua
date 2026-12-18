@@ -1274,6 +1274,22 @@ function QuestieDBCompiler:ValidateItems()
     Questie:Debug(Questie.DEBUG_INFO, "Finished items validation without issues!")
 end
 
+-- The objective codec encodes an empty NPC, object or item group as a
+-- zero count, then decodes that group to nil. Compare only these three
+-- top-level slots in their canonical form; preserve all other fields and
+-- nested values so real objective changes still fail validation.
+local function canonicalObjectiveGroups(value)
+    if value == nil then return {} end
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for slot, group in pairs(value) do
+        if not ((slot == 1 or slot == 2 or slot == 3) and type(group) == "table" and next(group) == nil) then
+            result[slot] = group
+        end
+    end
+    return result
+end
+
 function QuestieDBCompiler:ValidateQuests()
     local questBin, questPtrs
     if Questie.IsSoD then
@@ -1327,10 +1343,16 @@ function QuestieDBCompiler:ValidateQuests()
                 end
             end
 
-            -- if key == "extraObjectives" then
-            --     -- Do nothing
-            -- else
-            if type(a) == "number"  and abs(a-(b or 0)) > 0.2 then
+            if key == "objectives" then
+                if not equals(canonicalObjectiveGroups(a), canonicalObjectiveGroups(b)) then
+                    Questie:Warning("Nonmatching table at " .. key .. "  " .. id .. " for ID: " .. questId)
+                    DevTools_Dump({
+                        ["Compiled Table:"] = a,
+                        ["Base Table:"] = b
+                    })
+                    return
+                end
+            elseif type(a) == "number"  and abs(a-(b or 0)) > 0.2 then
                 Questie:Warning("Nonmatching number at " .. key .. "  " .. tostring(a) .. " ~= " .. tostring(b) .. " for ID: ".. questId)
                 return
             elseif type(a) == "string" and a ~= (b or "") then
