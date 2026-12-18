@@ -12,6 +12,7 @@ on:
     branches:
       - "335"
       - "feat/**"
+      - "dev/nquestie-fresh-start-2026-12-18"
   pull_request:
 
 jobs:
