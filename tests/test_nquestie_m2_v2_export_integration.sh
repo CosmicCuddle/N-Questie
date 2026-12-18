@@ -17,7 +17,7 @@ strip() { sed 's/\x1b\[[0-9;]*m//g'; }
 E28=NQ_VALIDATE_EXPECT_LEVEL_COUNT=28
 ROOT="$(pwd -P)"
 CHK="$LUA tests/check_m2_v2_export_file.lua"
-PIN_SHA=e7dfb2a99642544b66359b6721887083a3bdab783986d75de32296c783edb6a3
+PIN_SHA=e586f8e2189c1ef2f580787489cb1c0c6eb3a4f4be8a19fb1bf601edd016d81c
 
 if [ -n "$(git status --porcelain --untracked-files=all)" ]; then echo "STOP: checkout must be clean"; exit 1; fi
 
@@ -119,22 +119,22 @@ cmp -s "$T/before" "$T/after" && ok "checkout unchanged by the exports (listing 
 [ -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)" ] && ok "HOME and TMPDIR still empty" || bad "files appeared in HOME/TMPDIR"
 strip <"$T/r1.err" >"$T/c1"
 grep -q "PASS: 232 checks" "$T/c1" && ok "all 232 M0 checks passed before the export" || bad "M0"
-grep -q "82431 quest fields compared, 0 mismatches" "$T/c1" && ok "82,431 compiled fields, 0 mismatches" || bad "M0 integrity"
+grep -q "82458 quest fields compared, 0 mismatches" "$T/c1" && ok "82,458 compiled fields, 0 mismatches" || bad "M0 integrity"
 m0=$(grep -n "PASS: 232 checks" "$T/c1" | cut -d: -f1); wr=$(grep -n "v2 export written" "$T/c1" | cut -d: -f1)
 [ -n "$m0" ] && [ -n "$wr" ] && [ "$wr" -gt "$m0" ] && ok "export only after M0 passed" || bad "export order"
 F1="$T/d1/v2.lua"; F2="$T/d2/v2.lua"
 [ "$(ls -A "$T/d1")" = v2.lua ] && [ "$(ls -A "$T/d2")" = v2.lua ] && ok "exactly one file per export, no temp files" || bad "unexpected files in output dirs"
 [ "$(stat -c %a "$F1")" = 600 ] && [ "$(stat -c %a "$T/d1")" = 700 ] && [ "$(stat -c %u "$F1")" = "$(id -u)" ] && ok "file 0600 owner-only in a 0700 directory" || bad "permissions"
 [ ! -L "$F1" ] && [ -f "$F1" ] && ok "regular file, not a symlink" || bad "file type"
-grep -Eq "^quests exported +9159$" "$T/r1.out" && ok "CLI reports 9159 exported" || bad "exported count line"
+grep -Eq "^quests exported +9162$" "$T/r1.out" && ok "CLI reports 9162 exported" || bad "exported count line"
 # F1 quest set
-[ "$($CHK ids "$F1" | wc -l)" = 9159 ] && ok "F1: 9159 records in the file" || bad "F1 record count"
+[ "$($CHK ids "$F1" | wc -l)" = 9162 ] && ok "F1: 9162 records in the file" || bad "F1 record count"
 [ "$($CHK ids "$F1" | sha256sum | cut -d' ' -f1)" = "$PIN_SHA" ] && ok "F1: ID-list sha256 equals the pin" || bad "F1 ID-set pin"
 # F2, F4 baselines read from the file's own records
 $CHK counts "$F1" >"$T/counts" || bad "counts helper failed"
 want() { grep -qx "$1=$2" "$T/counts" && ok "$3: $1 = $2" || bad "$3: $1 expected $2, got $(grep "^$1=" "$T/counts")"; }
-want quests 9159 F1; want questCount 9159 F1; want sorted 1 F1
-want supported 8401 F2; want unsupported 758 F2
+want quests 9162 F1; want questCount 9162 F1; want sorted 1 F1
+want supported 8404 F2; want unsupported 758 F2
 want reason.EXTRA_CREATURE_REF 359 F2; want reason.EXTRA_OBJECT_REF 243 F2; want reason.REPUTATION_OBJECTIVE 181 F2
 want reason.KILLCREDIT_FIRST_REORDER 16 F2; want reason.DUPLICATE_CREATURE 7 F2; want reason.DUPLICATE_OBJECT 1 F2
 [ "$(grep -c '^reason\.' "$T/counts")" = 6 ] && ok "F2: exactly 6 reason codes" || bad "F2 reason code set"
@@ -144,20 +144,20 @@ want extraEntries 730 F4; want spawnOnly 78 F4; want idx0 696 F4; want idxPast 5
 # F2 against the coverage manifest of the same commit
 env $E28 NQ_COVERAGE_MANIFEST_OUT="$T/cov/manifest.lua" "$LUA" cli/validate-335.lua >"$T/cov.out" 2>&1 || bad "coverage run failed"
 $CHK coverage "$F1" "$T/cov/manifest.lua" >"$T/covcmp"
-grep -qx "compared=9159" "$T/covcmp" && grep -qx "differing=0" "$T/covcmp" && grep -qx "manifestOnly=0" "$T/covcmp" \
-    && ok "F2: per-quest status and reasons equal the coverage manifest (9159, 0 differing)" || { bad "F2 coverage comparison"; cat "$T/covcmp"; }
+grep -qx "compared=9162" "$T/covcmp" && grep -qx "differing=0" "$T/covcmp" && grep -qx "manifestOnly=0" "$T/covcmp" \
+    && ok "F2: per-quest status and reasons equal the coverage manifest (9162, 0 differing)" || { bad "F2 coverage comparison"; cat "$T/covcmp"; }
 # F3, F4, F5 on the written file: re-read, rebuild, compare with the compiled data
 env HOME="$T/home" TMPDIR="$T/tmp" $E28 NQ_V2_VERIFY_IN="$F1" "$LUA" cli/validate-335.lua >"$T/v.out" 2>"$T/v.err"; cv=$?
 [ $cv -eq 0 ] && strip <"$T/v.err" | grep -q "v2 verify PASS" && ok "verify mode on the written file passes" || { bad "verify exit $cv"; strip <"$T/v.err" | tail -5; }
 vwant() { grep -Eq "^$1 +$2\$" "$T/v.out" && ok "$3: $1 = $2" || bad "$3: $1 expected $2, got '$(grep -E "^$1 " "$T/v.out" | sed -E 's/ +/ /g')'"; }
-vwant "quests processed" 9159 F3; vwant "quests in file" 9159 F3
-vwant "round trip: quests compared" 9159 F3; vwant "round trip: quests differing" 0 F3; vwant "round trip: differences" 0 F3
-vwant "positions checked \(quests\)" 9159 F3; vwant "record validation errors" 0 F3; vwant "build errors" 0 F3
+vwant "quests processed" 9162 F3; vwant "quests in file" 9162 F3
+vwant "round trip: quests compared" 9162 F3; vwant "round trip: quests differing" 0 F3; vwant "round trip: differences" 0 F3
+vwant "positions checked \(quests\)" 9162 F3; vwant "record validation errors" 0 F3; vwant "build errors" 0 F3
 vwant "m1 status disagreeing with v2 ExpectedM1" 0 F2
 vwant "unsupported no-loss refs" 801 F4; vwant "unsupported no-loss monster" 466 F4; vwant "unsupported no-loss object" 335 F4
 vwant "unsupported no-loss reputation" 181 F4; vwant "unsupported no-loss reputationZero" 22 F4
 vwant "unsupported no-loss killCreditFirst" 16 F4; vwant "unsupported no-loss duplicates" 10 F4
-vwant "v1 equivalence: quests compared" 8401 F5; vwant "v1 equivalence: quests differing" 0 F5
+vwant "v1 equivalence: quests compared" 8404 F5; vwant "v1 equivalence: quests differing" 0 F5
 vwant "file provenance matches this checkout" yes F3; vwant "file harnessVersion" "1\.3\.0" F7
 vwant "write/process attempts blocked" 0 F3
 [ -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)" ] && cmp -s "$T/before" <(listing) && ok "verify mode wrote nothing" || bad "verify wrote something"
@@ -184,8 +184,8 @@ chmod 700 "$T/ro"
 env -u NQ_EXPORT_SCHEMA_VERSION -u NQ_EXPORT_V2_OUT $E28 "$LUA" cli/validate-335.lua >"$T/def.out" 2>"$T/def.err"; cd_=$?
 norm() { sed -E 's/ in [0-9]+\.[0-9]+s$/ in N.Ns/'; }
 { echo "== stdout"; norm <"$T/def.out"; echo "== stderr"; norm <"$T/def.err"; } >"$T/def.txt"
-[ $cd_ -eq 0 ] && cmp -s "$T/def.txt" tests/fixtures/m2_v2_export/default_cli_golden.txt && ok "F7: default CLI output byte-identical to the golden (timings normalised)" \
-    || { bad "F7: default CLI output changed (exit $cd_)"; diff "$T/def.txt" tests/fixtures/m2_v2_export/default_cli_golden.txt | head; }
+[ $cd_ -eq 0 ] && cmp -s "$T/def.txt" tests/fixtures/m2_v2_export/default_cli_golden_rev11.txt && ok "F7: default CLI output byte-identical to the golden (timings normalised)" \
+    || { bad "F7: default CLI output changed (exit $cd_)"; diff "$T/def.txt" tests/fixtures/m2_v2_export/default_cli_golden_rev11.txt | head; }
 
 # ---------------------------------------------------------------- dirty checkout and private/ (temporary clone)
 git clone -q --no-hardlinks "$ROOT" "$T/clone" 2>/dev/null && (cd "$T/clone" && git checkout -q "$(cd "$ROOT" && git rev-parse HEAD)") || bad "temporary clone"

@@ -119,7 +119,7 @@ local function sourcesUntouched(r)
 end
 
 -- 1. Data shape
-check("data revision bumped to 10", baseData.revision == 10)
+check("data revision bumped to 11", baseData.revision == 11)
 local allowed = {
     npcs = {name=1, minLevel=1, maxLevel=1, rank=1, factionID=1, npcFlags=1, zoneID=1, spawns=1},
     objects = {name=1, zoneID=1, spawns=1},

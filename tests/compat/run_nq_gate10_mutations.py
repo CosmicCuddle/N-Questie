@@ -32,7 +32,7 @@ M = [
  ("loader", "stale memo after fail-closed admission fault", "        approved = nil\n        error(result, 0)", "        error(result, 0)"),
  ("loader", "no pcall around provisioning", "    local ok, err = pcall(function()", "    local ok, err = (function(f) f() return true end)(function()"),
  ("loader", "spawn point extra keys allowed", "            if keys ~= 2 then return nil end", ""),
- ("data", "revision not bumped", "revision = 10", "revision = 9"),
+ ("data", "revision not bumped", "revision = 11", "revision = 10"),
 ]
 def run(lua, loader, data):
     env = dict(os.environ, NQ_LOADER_PATH=loader, NQ_DATA_PATH=data)

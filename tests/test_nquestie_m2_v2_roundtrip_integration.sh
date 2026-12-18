@@ -48,26 +48,26 @@ cmp -s "$T/before" "$T/after" && ok "checkout unchanged: no file created, change
 [ $c1 -eq 0 ] && [ $c2 -eq 0 ] && ok "round trip runs exit 0" || { bad "round trip exit $c1/$c2"; strip <"$T/r1.err" | tail -20; cat "$T/r1.out"; }
 strip <"$T/r1.err" >"$T/clean"
 grep -q "PASS: 232 checks" "$T/clean" && ok "all 232 M0 checks passed first" || bad "M0 checks"
-grep -q "82431 quest fields compared, 0 mismatches" "$T/clean" && ok "82,431 compiled fields, 0 mismatches" || bad "M0 integrity"
+grep -q "82458 quest fields compared, 0 mismatches" "$T/clean" && ok "82,458 compiled fields, 0 mismatches" || bad "M0 integrity"
 grep -q "v2 round trip PASS (read-only, nothing written)" "$T/clean" && ok "mode reports PASS after M0" || bad "mode PASS line"
 O="$T/r1.out"
 want() { # label value
     if grep -Eq "^$1 +$2\$" "$O"; then ok "$1 = $2"; else bad "$1: expected $2, got '$(grep -E "^$1 " "$O" | sed -E 's/ +/ /g')'"; fi
 }
-want "quests processed" 9159
-want "compiled quest IDs" 9159
-want "records built" 9159
+want "quests processed" 9162
+want "compiled quest IDs" 9162
+want "records built" 9162
 want "build errors" 0
 want "record validation errors" 0
 want "unclassified" 0
-want "m1 SUPPORTED \(v1 representable\)" 8401
+want "m1 SUPPORTED \(v1 representable\)" 8404
 want "m1 UNSUPPORTED_BY_RULES \(v1 unsupported\)" 758
 want "m1 status disagreeing with v2 ExpectedM1" 0
-want "round trip: quests compared" 9159
+want "round trip: quests compared" 9162
 want "round trip: quests differing" 0
 want "round trip: differences" 0
-want "positions checked \(quests\)" 9159
-want "v1 equivalence: quests compared" 8401
+want "positions checked \(quests\)" 9162
+want "v1 equivalence: quests compared" 8404
 want "v1 equivalence: quests differing" 0
 want "extra refs \(occurrences\)" 801
 want "  extra refs monster" 466
