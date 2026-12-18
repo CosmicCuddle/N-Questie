@@ -5,6 +5,7 @@ on:
     branches:
       - "335"
       - "feat/**"
+      - "dev/nquestie-fresh-start-2026-12-18"
   pull_request:
 
 jobs:
@@ -46,6 +47,13 @@ jobs:
         run: |
           luac5.1 -p tests/compat/nq_public_2001_compiled.lua
           timeout --signal=TERM --kill-after=5s 120s lua5.1 tests/compat/nq_public_2001_compiled.lua
+      - name: Gate10 1207-1209 source provisioning contract and mutation check
+        run: |
+          luac5.1 -p tests/compat/nq_gate10_source_provision.lua
+          timeout --signal=TERM --kill-after=5s 120s lua5.1 tests/compat/nq_gate10_source_provision.lua
+          NQ_GATE10_ADVERSARIAL=full_collision timeout --signal=TERM --kill-after=5s 120s lua5.1 tests/compat/nq_gate10_source_provision.lua
+          NQ_GATE10_ADVERSARIAL=write_fault timeout --signal=TERM --kill-after=5s 120s lua5.1 tests/compat/nq_gate10_source_provision.lua
+          timeout --signal=TERM --kill-after=5s 300s python3 tests/compat/run_nq_gate10_mutations.py
       - name: Test available quest starter marker source contract (Lua 5.1)
         run: |
           luac5.1 -p tests/compat/nq_available_starter_marker_contract.lua
@@ -85,7 +93,7 @@ jobs:
           grep -Fq 'Compat\NQuestieReviewedClassicChainLevels.lua' Questie-335.toc
           grep -Fq 'nQuestieDataRevision' Modules/QuestieInit.lua
       - name: Assemble PR-only WoW 3.3.5a addon package
-        if: github.event_name == 'pull_request' && github.head_ref != 'dev/nq-custom-loader-safety-20261021' && github.base_ref != 'dev/nq-custom-loader-safety-20261021'
+        if: github.event_name == 'pull_request' && github.head_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.base_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.head_ref != 'dev/nq-custom-loader-safety-20261021' && github.base_ref != 'dev/nq-custom-loader-safety-20261021'
         run: |
           mkdir -p qa-package/Questie-335
           cp Questie.lua Questie-335.toc embeds.xml qa-package/Questie-335/
@@ -106,7 +114,7 @@ jobs:
           test -s qa-package/Questie-335/Compat/NQuestieReviewedClassicChainLevels.lua
           echo "QA build only. Run in-game tests before merging or releasing." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload temporary N-Questie PR test build
-        if: github.event_name == 'pull_request' && github.head_ref != 'dev/nq-custom-loader-safety-20261021' && github.base_ref != 'dev/nq-custom-loader-safety-20261021'
+        if: github.event_name == 'pull_request' && github.head_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.base_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.head_ref != 'dev/nq-custom-loader-safety-20261021' && github.base_ref != 'dev/nq-custom-loader-safety-20261021'
         uses: actions/upload-artifact@v4
         with:
           name: N-Questie-335-PR-TestBuild
