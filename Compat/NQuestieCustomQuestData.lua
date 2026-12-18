@@ -2,7 +2,7 @@
 -- Public curated quest metadata only; never include a raw database dump here.
 -- Increase revision whenever a record or loader behaviour changes to rebuild the compiled DB.
 NQuestieCustomQuestData = {
-    revision = 10,
+    revision = 11,
     quests = {
         [2001] = {
             name = "Ravenclaw Cleanup",
@@ -53,17 +53,17 @@ NQuestieCustomQuestData = {
     sources = {
         npcs = {
             [1209] = {
-                name = "Thugg", minLevel = 35, maxLevel = 35,
+                name = "Thugg", minLevel = 35, maxLevel = 35, rank = 1,
                 factionID = 85, npcFlags = 2, zoneID = 17,
                 spawns = {[17] = {{62.2, 39.25}}},
             },
             [3506] = {
-                name = "Captain Duncan Stonefist", minLevel = 20, maxLevel = 20,
+                name = "Captain Duncan Stonefist", minLevel = 20, maxLevel = 20, rank = 1,
                 factionID = 1077, npcFlags = 0, zoneID = 17,
                 spawns = {[17] = {{60.54, 55.07}}},
             },
             [3526] = {
-                name = "Arcanist Cassia Frostveil", minLevel = 20, maxLevel = 20,
+                name = "Arcanist Cassia Frostveil", minLevel = 20, maxLevel = 20, rank = 1,
                 factionID = 24, npcFlags = 0, zoneID = 17,
                 spawns = {[17] = {{62.95, 56.7}}},
             },

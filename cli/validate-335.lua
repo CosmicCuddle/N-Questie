@@ -219,7 +219,8 @@ local ALLOWED = {
     questData = { [2001] = "*", [1207] = "*", [1208] = "*", [1209] = "*",
         [1203] = { [QK.objectivesText] = true, [QK.objectives] = true } },
     npcData = { [2121] = { [10] = true, [11] = true }, -- questStarts / questEnds
-        [1209] = "*", [3506] = "*", [3526] = "*", [3677] = "*" },
+        [1209] = "*", [3506] = "*", [3526] = "*", [3677] = "*",
+        [3393] = { [6] = true } }, -- reviewed rank only
     objectData = { [2013] = "*" },
     itemData = { [160] = "*", [161] = "*", [162] = "*", [166] = "*", [167] = "*" },
 }

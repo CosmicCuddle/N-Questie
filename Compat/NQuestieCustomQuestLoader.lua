@@ -630,8 +630,17 @@ end
 
 QuestieCompat.RegisterCorrection("npcData", function()
     local keys = QuestieDB.npcKeys
-    return relationUpdates("npcData", keys.questStarts, keys.questEnds,
+    local updates = relationUpdates("npcData", keys.questStarts, keys.questEnds,
         "startedByNpcs", "finishedByNpcs")
+    -- Existing source for quest 1209: December world snapshot confirms elite.
+    -- Only correct the known inherited normal-rank record when the pilot is admitted.
+    local fairmount = QuestieDB.npcData and QuestieDB.npcData[3393]
+    if approvedQuests()[1209] and keys.name and keys.rank and type(fairmount) == "table"
+        and fairmount[keys.name] == "Captain Fairmount" and fairmount[keys.rank] == 0 then
+        updates[3393] = updates[3393] or {}
+        updates[3393][keys.rank] = 1
+    end
+    return updates
 end)
 
 QuestieCompat.RegisterCorrection("objectData", function()

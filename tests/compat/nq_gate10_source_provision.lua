@@ -119,7 +119,7 @@ local function sourcesUntouched(r)
 end
 
 -- 1. Data shape
-check("data revision bumped to 10", baseData.revision == 10)
+check("data revision bumped to 11", baseData.revision == 11)
 local allowed = {
     npcs = {name=1, minLevel=1, maxLevel=1, rank=1, factionID=1, npcFlags=1, zoneID=1, spawns=1},
     objects = {name=1, zoneID=1, spawns=1},
@@ -169,6 +169,24 @@ check("1209 objectives keep item order 160,161,162",
 check("1208 uses object-dropped item 167", sameTables(r0.results.questData[1208][QK.objectives][3], {{167}}))
 check("2001 record unchanged by provisioning", sameTables(run({mutate = function(d) d.sources = nil; d.quests[1207], d.quests[1208], d.quests[1209] = nil, nil, nil end}).results.questData[2001], r0.results.questData[2001]))
 check("existing NPC 3393 not rewritten", sameTables(r0.db.npcData[3393], r0.before.npcData[3393]))
+for _, id in ipairs(SOURCES.npcs) do
+    check("provisioned NPC " .. id .. " has verified elite rank", r0.db.npcData[id][NK.rank] == 1)
+end
+local function fairmountFixture(db)
+    db.npcData[3393] = {[NK.name] = "Captain Fairmount", [NK.rank] = 0,
+        [NK.spawns] = {[17] = {{61.85,54.65}}}}
+end
+local elite = run({preDb = fairmountFixture})
+check("Fairmount only receives rank field correction",
+    sameTables(elite.results.npcData[3393], {[NK.rank] = 1}))
+check("Fairmount raw row and coordinates unchanged",
+    sameTables(elite.db.npcData[3393], elite.before.npcData[3393]))
+local future = run({preDb = function(db)
+    fairmountFixture(db); db.npcData[3393][NK.rank] = 2
+end})
+check("Fairmount unexpected rank remains unchanged", future.results.npcData[3393] == nil)
+local rejected = run({preDb = fairmountFixture, mutate = function(d) d.sources.items[162] = nil end})
+check("rejected pilot does not alter inherited Fairmount", rejected.results.npcData[3393] == nil)
 
 -- 3. Removing each source record: whole batch rejected, nothing written, 2001 kept
 for kind, ids in pairs(SOURCES) do
