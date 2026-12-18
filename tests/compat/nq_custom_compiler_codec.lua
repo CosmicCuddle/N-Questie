@@ -212,4 +212,60 @@ check("real stream emits big-endian signed-level bytes",
     string.byte(levelBytes,2)==254)
 check("actual QuestieStream still supplies no fabricated text",
     itemActual[3][1][2]==nil and goActual[2][1][2]==nil)
-print("ALL "..checks.." SYNTHETIC COMPILER+STREAM CHECKS PASS; whole-DB compile/client NOT TESTED.")
+
+-- Native ValidateQuests regression: the actual codec encodes an empty objective
+-- group as zero entries and decodes it to nil. Exercise the real validator
+-- with a synthetic handle returning real codec results, not a second comparator.
+local warnings, completed, dump
+Questie = {
+    IsWotlk=true, DEBUG_INFO=1, db={global={}},
+    Warning=function(_, message) warnings[#warnings+1]=message end,
+    Debug=function() end,
+}
+UnitLevel=function() return 20 end
+DevTools_Dump=function(value) dump=value end
+db.questCompilerOrder={"objectives"}
+db.questCompilerTypes={objectives="objectives"}
+local function validateObjectives(source, decoded, expectPass, label)
+    warnings, completed, dump = {}, false, nil
+    db.questData={[920102]={[Q.objectives]=source}}
+    compiler.BuildSkipMap=function() return {} end
+    compiler.GetDBHandle=function()
+        return {
+            QueryValidator=function(id) assert(id==920102); return {decoded} end,
+            stream={finished=function() completed=true end},
+        }
+    end
+    local co=coroutine.create(function() compiler:ValidateQuests() end)
+    repeat
+        local ok, err=coroutine.resume(co)
+        assert(ok, tostring(err))
+    until coroutine.status(co)=="dead"
+    if expectPass then
+        check(label, #warnings==0 and completed and dump==nil)
+    else
+        check(label, #warnings==1 and not completed and
+            warnings[1]:find("Nonmatching table at objectives",1,true) and dump~=nil)
+    end
+end
+local itemSource=item[Q.objectives]
+local goSource=go[Q.objectives]
+validateObjectives(itemSource,itemActual,true,"native validator accepts empty NPC and GO slots from item loader")
+validateObjectives(goSource,goActual,true,"native validator accepts empty NPC slot from GO loader")
+validateObjectives({{{7711},{7712}}},actualStreamRoundtrip("objectives",{{{7711},{7712}}}),true,"native validator accepts ordered NPC objectives")
+validateObjectives({[3]={{6611}}},itemActual,true,"native validator accepts already sparse objectives")
+validateObjectives({[3]={{6611}}},{[1]={},[2]={},[3]={{6611}}},true,"native validator accepts empty slots on compiled side")
+validateObjectives(nil,{},true,"native validator accepts absent objective table")
+validateObjectives(itemSource,{[3]={{6612}}},false,"native validator rejects changed item ID")
+validateObjectives(itemSource,{},false,"native validator rejects missing item group")
+validateObjectives(itemSource,nil,false,"native validator rejects missing entire compiled objective table")
+validateObjectives(itemSource,{[2]={{6611}}},false,"native validator rejects moved objective category")
+validateObjectives({[3]={{6611},{6612}}},{[3]={{6612},{6611}}},false,"native validator rejects reordered item objectives")
+validateObjectives(itemSource,{[3]={{6611}},[1]={{7711}}},false,"native validator rejects additional real objective")
+validateObjectives(itemSource,{[3]={{6611}},[7]={}},false,"native validator rejects unknown slot even if empty")
+validateObjectives({[3]={{6611}},[4]={12,34}},{[3]={{6611}}},false,"native validator rejects lost trigger pair")
+validateObjectives({[3]={{6611,"text"}}},itemActual,false,"native validator rejects lost objective text")
+validateObjectives(itemSource,{[3]={{6611,{} }}},false,"native validator rejects malformed nested empty table")
+check("native validation leaves source empty slots unchanged",type(itemSource[1])=="table" and next(itemSource[1])==nil and type(itemSource[2])=="table" and next(itemSource[2])==nil)
+print("ALL "..checks.." SYNTHETIC CODEC AND NATIVE VALIDATOR CHECKS PASS; client NOT TESTED.")
+
