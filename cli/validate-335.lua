@@ -1335,6 +1335,63 @@ local function run()
                 print("NQ_STAGE3_LEVELS "..i.." "..table.concat(chunk))
             end
             print("NQ_STAGE3_LEVEL_END count="..#ids)
+            -- Structural public query projection, independent of any private
+            -- SQL selection. Keep nils explicit, retain objective categories,
+            -- order and duplicate IDs; ordinary quest counts are not encoded
+            -- in the compiled objective codec and must not be inferred here.
+            local function scalar(v)
+                if v == nil then return "-" end
+                assert(type(v) == "number" and v == math.floor(v), "invalid structural scalar")
+                return string.format("%.0f", v)
+            end
+            local function list(v, project)
+                if v == nil then return "-" end
+                assert(type(v) == "table", "invalid structural list")
+                local parts, count = {}, 0
+                for k in pairs(v) do
+                    assert(type(k) == "number" and k >= 1 and k <= #v and k == math.floor(k), "non-dense structural list")
+                    count = count + 1
+                end
+                assert(count == #v, "structural list has holes")
+                for k = 1, #v do parts[k] = (project or scalar)(v[k]) end
+                return #parts == 0 and "-" or table.concat(parts, ",")
+            end
+            local function groups(v)
+                v = v or {}
+                return list(v[1]).."/"..list(v[2]).."/"..list(v[3])
+            end
+            local function idOf(v) return scalar(v[1]) end
+            local function hexName(v)
+                if v == nil then return "-" end
+                assert(type(v) == "string", "invalid public quest title")
+                return (v:gsub(".", function(c) return string.format("%02x", string.byte(c)) end))
+            end
+            local function structuralRow(id)
+                local objectives = Q(id, "objectives") or {}
+                local kill = list(objectives[5], function(v) return scalar(v[2])..":"..list(v[1]):gsub(",", "+") end)
+                local spells = list(objectives[6], function(v) return scalar(v[1])..":"..scalar(v[3]) end)
+                local extra = Q(id, "extraObjectives")
+                return table.concat({
+                    scalar(id), hexName(Q(id, "name")),
+                    groups(Q(id, "startedBy")), groups(Q(id, "finishedBy")),
+                    list(objectives[1], idOf), list(objectives[2], idOf), list(objectives[3], idOf),
+                    list(objectives[4]), kill, spells,
+                    scalar(Q(id, "requiredRaces")), scalar(Q(id, "requiredClasses")),
+                    scalar(Q(id, "zoneOrSort")), scalar(Q(id, "sourceItemId")),
+                    list(Q(id, "requiredSourceItems")), list(Q(id, "preQuestSingle")),
+                    list(Q(id, "preQuestGroup")), scalar(Q(id, "parentQuest")),
+                    scalar(Q(id, "questFlags")), scalar(Q(id, "specialFlags")),
+                    Q(id, "triggerEnd") and "1" or "0",
+                    scalar(type(extra) == "table" and #extra or 0)
+                }, "|")
+            end
+            print("NQ_STAGE3_STRUCT_INDEX count="..#ids.." columns=22 version=1")
+            for i = 1, #ids, 20 do
+                local chunk = {}
+                for j = i, math.min(i+19,#ids) do chunk[#chunk+1] = structuralRow(ids[j]) end
+                print("NQ_STAGE3_STRUCT "..i.." "..table.concat(chunk,";"))
+            end
+            print("NQ_STAGE3_STRUCT_END count="..#ids)
         end
     end
 
