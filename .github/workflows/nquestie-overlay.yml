@@ -82,6 +82,10 @@ jobs:
         run: lua5.1 tests/test_nquestie_onyxia_relationships.lua
       - name: Test guarded Bolvar marker batch 01
         run: lua5.1 tests/test_nquestie_bolvar_marker.lua
+      - name: Test isolated Stage 4 progression service (Lua 5.1)
+        run: |
+          luac5.1 -p Modules/Libs/NQuestieProgressionService.lua
+          lua5.1 tests/test_nquestie_progression_service.lua
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)
