@@ -50,6 +50,10 @@ jobs:
         if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
         run: python3 tools/quest_manager_effective_integration.py "$RUNNER_TEMP/nq-m0-effective.log"
 
+      - name: Compile synthetic generated quests in disposable full baseline
+        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        run: python3 tools/quest_manager_stage_integration.py "$RUNNER_TEMP/nq-m0-effective.log"
+
       # Restored pair now runs through normal TOC and compiler above.
       - name: Negative tests (synthetic faults must fail the harness)
         env:
