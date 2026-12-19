@@ -16,6 +16,7 @@ import quest_manager_backup as recovery
 import quest_manager_addon_backup as addon_backup
 import quest_manager_objective_review as objective_review
 import quest_manager_master as master
+import quest_manager_ordinary as ordinary
 
 
 class App:
@@ -77,6 +78,10 @@ class App:
         self.generate_button.pack(side="left", padx=8)
         self.objective_review_button = ttk.Button(draft_buttons, text="Validate objectives", command=self.review_objectives, state="disabled")
         self.objective_review_button.pack(side="left")
+        ordinary_buttons = ttk.Frame(panel)
+        ordinary_buttons.pack(fill="x", pady=(0, 8))
+        self.ordinary_button = ttk.Button(ordinary_buttons, text="Generate ordinary quest candidates", command=self.generate_ordinary, state="disabled")
+        self.ordinary_button.pack(side="left")
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -255,6 +260,7 @@ class App:
         self.open_drafts_button.configure(state="disabled")
         self.generate_button.configure(state="disabled")
         self.objective_review_button.configure(state="disabled")
+        self.ordinary_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -433,6 +439,25 @@ class App:
             self.status.set(str(error))
             return
         self.status.set("Review-only Lua candidate saved with selected M0 evidence hash. No registration or installation.")
+
+    def generate_ordinary(self):
+        if self.busy or not self.records or len(self.drafts):
+            return
+        evidence = filedialog.askopenfilename(parent=self.root, title="Choose effective 335 M0 validation log",
+                    filetypes=[("Validation logs","*.log *.txt"),("All files","*.*")])
+        if not evidence:
+            return
+        if not messagebox.askyesno("Generate inactive ordinary quest candidates?",
+                "The whole selected batch must be reviewed ordinary source records. This does not approve NPC kill credit, item drops, maps or eligibility. Nothing will be installed. Keep candidates local.", parent=self.root):
+            return
+        target = filedialog.asksaveasfilename(parent=self.root, defaultextension=ordinary.SUFFIX,
+                initialfile="ordinary-quests.nqordinary.lua", filetypes=[("Inactive ordinary candidate","*.nqordinary.lua")])
+        if not target:
+            return
+        def work():
+            report = ordinary.save(target,self.records,self.drafts,evidence)
+            return f"{len(report['records'])} inactive ordinary candidates saved. Loader/compiler, source and eligibility review still required."
+        self.launch(work,folder_recovery=True)
 
     def backup_file(self):
         if self.busy:
@@ -672,6 +697,7 @@ class App:
         self.open_drafts_button.configure(state="normal" if self.records and not self.busy else "disabled")
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.objective_review_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
+        self.ordinary_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
