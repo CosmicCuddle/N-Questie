@@ -342,7 +342,7 @@ if RESTORED_RELATIONSHIPS then
 end
 -- The positive restoration fixture is explicitly test-only. Export and
 -- coverage paths already reject all NQ_VALIDATE_FIXTURE executions.
-local RESTORED_CANDIDATE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/validate335/restored_blood_knight_candidate.lua"
+local RESTORED_CANDIDATE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/restored_blood_knight_candidate.lua"
 -- Allow-list only the level fields that actually change.
 for id, v in pairs(LEVEL_CORRECTIONS) do
     local f = {}
@@ -1140,7 +1140,10 @@ local function run()
     end
 
     local fixture = os.getenv("NQ_VALIDATE_FIXTURE")
-    if fixture and fixture ~= "" then
+    local restoredFixture
+    if RESTORED_CANDIDATE then
+        restoredFixture=assert(loadfile(fixture))()
+    elseif fixture and fixture ~= "" then
         print("\27[33m[validate-335] Applying synthetic fixture " .. fixture .. "\27[0m")
         local ctx = { QuestieDB = QuestieDB, QK = QK }
         -- Register a callback that the harness treats as an N-Questie file.
@@ -1160,6 +1163,12 @@ local function run()
     local loadCorrections = QuestieCompat.LoadCorrections
     QuestieCompat.LoadCorrections = function(...)
         loadCorrections(...)
+        if restoredFixture then
+            -- Apply only after the complete normal correction pipeline.
+            -- Reuse the production field application function, not direct writes.
+            local apply,validationTables=...
+            restoredFixture(QuestieDB,QK,apply,validationTables)
+        end
         for dbName in pairs(snapshots.before) do
             snapshots.after[dbName] = snapshot(QuestieDB[dbName])
         end
