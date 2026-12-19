@@ -703,7 +703,7 @@ print("FULLTABLE_SUMMARY checks=" .. checks .. " quests=" .. questCount
 -- Cache recovery characterization. Run real Stage 1, compiler, stream and
 -- QuestieDB initialization with invented data and mocked WoW UI/services.
 -- Matching metadata is deliberately retained in the damaged-cache cases.
--- Known defects are reported as observations, NOT as recovery acceptance.
+-- Structural recovery regression; native client and arbitrary content corruption are outside this harness.
 local function noop() end
 local function module(name) return QuestieLoader:ImportModule(name) end
 local function stub(name, methods)
@@ -807,35 +807,50 @@ local function restore()
     Questie.db.global={}
     for k,v in pairs(good) do Questie.db.global[k]=v end
 end
-local function damaged(label, mutate, query)
+local function damaged(label, mutate)
     restore()
     local before = sourceLoads
+    local oldCount = Questie.db.global.dbCompiledCount
     mutate(Questie.db.global)
-    local ok, err = pcall(stage)
-    local queryOK, result
-    if ok then queryOK, result = pcall(query) end
-    check("cache known gap: "..label.." bypasses metadata rebuild", sourceLoads==before)
-    check("cache known gap: "..label.." fails startup or returns wrong/unreadable result",
-        not ok or not queryOK or result~=names.quest)
-    print("CACHE_OBSERVATION "..label.." startup="..tostring(ok)
-        .." queryOK="..tostring(queryOK).." result="..tostring(result)
-        .." error="..tostring(err))
+    stage()
+    check("cache "..label.." rebuilds exactly once", sourceLoads==before+1
+        and Questie.db.global.dbCompiledCount==oldCount+1
+        and Questie.db.global.dbIsCompiled
+        and type(Questie.db.global.nQuestieCacheSizes)=="table")
+    checkQueries("cache "..label.." restores all four handles")
     checkSettings("cache "..label.." preserves synthetic preferences")
+    stage()
+    check("cache "..label.." repaired cache reused", sourceLoads==before+1)
 end
-local function questName() return db.QueryQuestSingle(fixtureId,"name") end
-damaged("missing pointer string", function(g) g.questPtrs=nil end, questName)
-damaged("empty pointer map", function(g) g.questPtrs=string.char(0,0) end, questName)
-damaged("truncated pointer map", function(g) g.questPtrs=g.questPtrs:sub(1,4) end, questName)
-damaged("missing binary string", function(g) g.questBin=nil end, questName)
-damaged("out of bounds pointer", function(g)
+check("cache records compiled payload lengths", type(good.nQuestieCacheSizes)=="table"
+    and good.nQuestieCacheSizes.questBin==#good.questBin
+    and good.nQuestieCacheSizes.questPtrs==#good.questPtrs)
+damaged("legacy cache without manifest", function(g) g.nQuestieCacheSizes=nil end)
+damaged("missing pointer string", function(g) g.questPtrs=nil end)
+damaged("empty pointer map", function(g) g.questPtrs=string.char(0,0) end)
+damaged("truncated pointer map", function(g) g.questPtrs=g.questPtrs:sub(1,4) end)
+damaged("missing binary string", function(g) g.questBin=nil end)
+damaged("same-length out of bounds pointer", function(g)
     g.questPtrs=g.questPtrs:sub(1,5)..string.char(255,255,255)
-end, questName)
--- Recovery through the actual popup callback, after a deliberately damaged
--- cache reached the query stage. This does NOT assert automatic popup display.
+end)
+damaged("same-length zero pointer", function(g)
+    g.questPtrs=g.questPtrs:sub(1,5)..string.char(0,0,0)
+end)
+damaged("same-length wrong count", function(g)
+    g.questPtrs=string.char(0,2)..g.questPtrs:sub(3)
+end)
+damaged("same-length missing first record", function(g)
+    g.questPtrs=g.questPtrs:sub(1,5)..string.char(0,0,2)
+end)
+damaged("truncated binary with still-valid first offset", function(g)
+    g.questBin=g.questBin:sub(1,-2)
+end)
+damaged("missing NPC binary", function(g) g.npcBin=nil end)
+damaged("missing object pointers", function(g) g.objPtrs=nil end)
+damaged("empty item binary", function(g) g.itemBin="" end)
+-- Existing recovery callback remains usable even with a healthy cache.
 restore()
-Questie.db.global.questPtrs=string.char(0,0)
 stage()
-check("cache empty map loses quest lookup before manual recovery", questName()==nil)
 StaticPopupDialogs.QUESTIE_DATABASE_ERROR.OnAccept()
 check("cache real recovery callback invalidates flag and requests reload",
     Questie.db.global.dbIsCompiled==false and reloads==1)
@@ -848,4 +863,22 @@ checkSettings("cache manual recovery retains synthetic profile and character")
 stage()
 check("cache post-recovery matching metadata does not recompile again", sourceLoads==beforeRecovery+1)
 checkQueries("cache post-recovery warm reload still queries correctly")
-print("CACHE_CHARACTERIZATION_COMPLETE checks="..checks.." automatic corruption recovery NOT accepted; native client NOT tested")
+-- A failed rebuild must not advertise a valid compiled cache or advance the revision.
+restore()
+NQuestieCustomQuestData.revision=13
+local originalCompile=compiler.Compile
+compiler.Compile=function()
+    Questie.db.global.questBin=nil
+    Questie.db.global.dbIsCompiled=true
+end
+local ok, err=pcall(stage)
+compiler.Compile=originalCompile
+check("cache invalid rebuild fails closed", not ok and tostring(err):find("did not produce valid structure",1,true)
+    and not Questie.db.global.dbIsCompiled and Questie.db.global.nQuestieCacheSizes==nil
+    and Questie.db.global.nQuestieDataRevision==12)
+checkSettings("cache failed rebuild keeps preferences")
+stage()
+check("cache next attempt recovers failed rebuild", Questie.db.global.dbIsCompiled
+    and Questie.db.global.nQuestieDataRevision==13)
+checkQueries("cache next attempt restores all four handles")
+print("CACHE_RECOVERY_SUMMARY checks="..checks.." structural recovery only; equal-length payload corruption and native client NOT tested")
