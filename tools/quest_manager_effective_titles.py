@@ -9,7 +9,7 @@ from quest_manager_review import ReviewError, MAX_ID
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 50000
 
-def read_index(path):
+def read_index(path, *, structure=False):
     try:
         with Path(path).open("rb") as stream:
             data = stream.read(MAX_BYTES + 1)
@@ -19,6 +19,7 @@ def read_index(path):
     except (OSError, UnicodeError):
         raise ReviewError("Unable to read effective validation log.") from None
     names, hidden, header, hidden_count, done, hidden_done, passed = {}, set(), None, None, False, False, False
+    structural = {}
     for raw in lines:
         line = re.sub(r"\x1b\[[0-9;]*m", "", raw).strip()
         line = re.sub(r"^[0-9T:.+-]+Z\s+", "", line)
@@ -65,6 +66,8 @@ def read_index(path):
                 qid = int(cols[0])
                 if not 1 <= qid <= MAX_ID or qid in names or len(names) >= header:
                     raise ReviewError("Duplicate or excessive effective quest IDs.")
+                if structure:
+                    structural[qid] = tuple(cols[2:])
                 name = cols[1]
                 if name == "-":
                     names[qid] = None
@@ -83,7 +86,8 @@ def read_index(path):
             passed = True
     if not (done and passed and hidden_done and hidden.issubset(names)):
         raise ReviewError("Complete successful 335 effective validation index required.")
-    return names, hidden, hashlib.sha256(data).hexdigest()
+    result = (names, hidden, hashlib.sha256(data).hexdigest())
+    return (*result, structural) if structure else result
 
 def verify_titles(records, drafts, path):
     from quest_manager_draft_file import bundle
