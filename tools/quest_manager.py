@@ -534,7 +534,27 @@ class App:
             self.details.insert("1.0", json.dumps(display, ensure_ascii=False, indent=2))
         self.details.configure(state="disabled")
 
-if __name__ == "__main__":
+def main():
+    import sys
+    if sys.argv[1:] == ["--smoke-test"]:
+        # Isolated packaging check: no saved profiles, DB, or addon access.
+        import pymysql
+        import ssl
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            app = App(root)
+            root.update_idletasks()
+            assert app.tree is not None and not app.busy and not app.records
+            assert profiles.supported()
+            assert ssl.create_default_context() is not None
+        finally:
+            root.destroy()
+        return 0
     root = tk.Tk()
     App(root)
     root.mainloop()
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -21,6 +21,22 @@ jobs:
       - name: Verify GUI imports
         run: python -c "import sys; sys.path.insert(0, 'tools'); import quest_manager"
 
+      - name: Build isolated Windows x64 executable
+        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        shell: pwsh
+        run: |
+          python -m pip install "PyInstaller==6.22.3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name NAXX-Quest-Manager --distpath "$env:RUNNER_TEMP/nq-manager-dist" --workpath "$env:RUNNER_TEMP/nq-manager-build" --specpath "$env:RUNNER_TEMP" tools/quest_manager.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:RUNNER_TEMP "nq-manager-dist/NAXX-Quest-Manager.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Executable missing" }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $exe
+          $proc = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru
+          if (!$proc.WaitForExit(60000)) { Stop-Process -Id $proc.Id -Force; throw "Packaged smoke test timed out" }
+          if ($proc.ExitCode -ne 0) { throw "Packaged smoke test failed: $($proc.ExitCode)" }
+          Write-Output "NQ_MANAGER_WINDOWS_EXE_SMOKE_PASS"
+
   disposable-mysql:
     if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
     runs-on: ubuntu-24.04
