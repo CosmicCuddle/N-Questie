@@ -93,6 +93,7 @@ Compat\NQuestieReviewedEarlyQuestLevels.lua
 Compat\NQuestieReviewedClassicChainLevels.lua
 Compat\NQuestieReviewedStage3Batch01Levels.lua
 Compat\NQuestieReviewedRaidPrerequisites.lua
+Compat\NQuestieReviewedOnyxiaRelationships.lua
 
 # Compiler
 Database\compiler.lua

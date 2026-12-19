@@ -281,6 +281,35 @@ do
     end
 end
 
+local ONYXIA_RELATIONSHIPS = {}
+do
+    local toc=assert(io.open("Questie-335.toc","r"))
+    local tocText=toc:read("*a");toc:close()
+    if tocText:find("Compat\\NQuestieReviewedOnyxiaRelationships.lua",1,true) then
+        ONYXIA_RELATIONSHIPS = {
+    questData = {
+        [4182] = {name="Dragonkin Menace", fields={[2]={old=nil,new={{9562}}},[3]={old=nil,new={{9562}}}}},
+        [4183] = {name="The True Masters", fields={[2]={old=nil,new={{9562}}},[3]={old=nil,new={{344}}},[13]={old=nil,new={4182}}}},
+        [4184] = {name="The True Masters", fields={[2]={old=nil,new={{344}}},[3]={old=nil,new={{1748,29611}}},[13]={old=nil,new={4183}}}},
+        [4185] = {name="The True Masters", fields={[2]={old=nil,new={{1748,29611}}},[3]={old=nil,new={{1748}}},[13]={old=nil,new={4184}}}},
+        [4186] = {name="The True Masters", fields={[2]={old=nil,new={{1748}}},[3]={old=nil,new={{344}}},[13]={old=nil,new={4185}}}},
+        [4264] = {name="A Crumpled Up Note", fields={[2]={old=nil,new={nil,nil,{11446}}},[13]={old=nil,new={4242}}}},
+        [6402] = {name="Stormwind Rendezvous", fields={[3]={old={{12580}},new={{12580,17804}}}}},
+    },
+    npcData = {
+        [344] = {name="Magistrate Solomon", fields={[10]={old={120,143,145,4223},new={120,143,145,4223,4184}},[11]={old={121,144,146,169,180},new={121,144,146,169,180,4183,4186}}}},
+        [1748] = {name="Highlord Bolvar Fordragon", fields={[10]={old={6182,6501,7496},new={6182,6501,7496,4185,4186}},[11]={old={6403},new={6403,4184,4185}}}},
+        [9562] = {name="Helendis Riverhorn", fields={[10]={old={4701},new={4701,4182,4183}},[11]={old={4701},new={4701,4182}}}},
+        [17804] = {name="Squire Rowe", fields={[11]={old=nil,new={6402}}}},
+        [29611] = {name="King Varian Wrynn", fields={[10]={old={396,6182,6187,7496,7782,13369,13371},new={396,6182,6187,7496,7782,13369,13371,4185}},[11]={old={396,6186,6187,7495,7781,12774,13188,13347,13370,13377,24597},new={396,6186,6187,7495,7781,12774,13188,13347,13370,13377,24597,4184}}}},
+    },
+    itemData = {
+        [11446] = {name="A Crumpled Up Note", fields={[5]={old=nil,new=4264}}},
+    },
+}
+    end
+end
+
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
 local ALLOWED = {
@@ -303,6 +332,13 @@ end
 for id in pairs(RAID_PREREQUISITES) do
     assert(ALLOWED.questData[id] == nil, "overlapping raid correction "..id)
     ALLOWED.questData[id] = {[QK.preQuestSingle]=true}
+end
+for db,rows in pairs(ONYXIA_RELATIONSHIPS) do
+    for id,spec in pairs(rows) do
+        assert(ALLOWED[db][id]==nil,"overlapping Onyxia record "..id)
+        local fields={};for k in pairs(spec.fields) do fields[k]=true end
+        ALLOWED[db][id]=fields
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -1255,6 +1291,23 @@ local function run()
             check(ser(aq[QK.preQuestSingle]) == ser({9233}), "raid exact prerequisite "..id)
         end
     end
+    local onyxiaCount=0
+    for db,rows in pairs(ONYXIA_RELATIONSHIPS) do
+        for id,spec in pairs(rows) do
+            local bq,aq=snapshots.before[db][id],QuestieDB[db][id]
+            check(bq and aq and aq[1]==spec.name,"Onyxia identity "..db.." "..id)
+            if bq and aq then
+                for k,f in pairs(spec.fields) do
+                    onyxiaCount=onyxiaCount+1
+                    local prior=bq[k]
+                    check(prior==ser(f.old) or (f.old==nil and (prior==nil or prior==ser({}) or (db=="itemData" and prior=="0"))),"Onyxia old field "..db.." "..id.."/"..k)
+                    check(ser(aq[k])==ser(f.new),"Onyxia new field "..db.." "..id.."/"..k)
+                end
+            end
+        end
+    end
+    check(next(ONYXIA_RELATIONSHIPS)==nil or onyxiaCount==27,"Onyxia exact scope")
+    print("[validate-335] Onyxia relationship fields asserted: "..onyxiaCount)
     print("[validate-335] raid prerequisites asserted: "..raidCount)
     print("[validate-335] level corrections asserted: " .. levelCount)
     local expectedCount = tonumber(os.getenv("NQ_VALIDATE_EXPECT_LEVEL_COUNT") or "")
@@ -1354,6 +1407,18 @@ local function run()
             check(hidden[id] == true and not QuestieDB.IsDoable(id), "raid stays hidden after Handbook "..id)
         end
         Questie.db.char.complete = previousComplete
+        local query={questData=Q,npcData=QuestieDB.QueryNPCSingle,itemData=QuestieDB.QueryItemSingle}
+        local keys={questData=QuestieDB.questKeysReversed,npcData=QuestieDB.npcKeysReversed,itemData=QuestieDB.itemKeysReversed}
+        for db,rows in pairs(ONYXIA_RELATIONSHIPS) do
+            for id,spec in pairs(rows) do
+                for k,f in pairs(spec.fields) do
+                    check(ser(normalize(query[db](id,keys[db][k])))==ser(normalize(f.new)),"compiled Onyxia "..db.." "..id.."/"..k)
+                end
+                if db=="questData" then
+                    check(hidden[id] and not QuestieDB.IsDoable(id),"Onyxia stays hidden "..id)
+                end
+            end
+        end
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.
         -- Runtime overrides (QuestieDB.questDataOverrides) are applied on top of
@@ -1362,7 +1427,7 @@ local function run()
         local overrides, saved, overrideCount = QuestieDB.questDataOverrides, {}, 0
         for id, v in pairs(overrides) do
             saved[id] = v; overrideCount = overrideCount + 1
-            check(not LEVEL_CORRECTIONS[id] and not RAID_PREREQUISITES[id] and id ~= 1203 and id ~= 2001,
+            check(not LEVEL_CORRECTIONS[id] and not RAID_PREREQUISITES[id] and not (ONYXIA_RELATIONSHIPS.questData and ONYXIA_RELATIONSHIPS.questData[id]) and id ~= 1203 and id ~= 2001,
                   "runtime questDataOverrides shadows N-Questie corrected quest " .. tostring(id))
         end
         for id in pairs(saved) do overrides[id] = nil end
