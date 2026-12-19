@@ -61,6 +61,11 @@ class OrdinaryTests(unittest.TestCase):
         with self.assertRaises(ReviewError): convert(row)
         row=fixture(2002,"npc")
         with self.assertRaises(ReviewError): generate([row],Drafts(),self.log)
+    def test_absent_hidden_quest_refused(self):
+        self.log.write_text(fixture_log(absent=(920301,)),encoding="utf-8")
+        with self.assertRaises(ReviewError):
+            generate(self.rows,Drafts(),self.log)
+
     @unittest.skipUnless(shutil.which("lua5.1"),"Lua 5.1 available in Linux overlay CI")
     def test_actual_loader_compiler(self):
         target=self.root/"test.nqordinary.lua"

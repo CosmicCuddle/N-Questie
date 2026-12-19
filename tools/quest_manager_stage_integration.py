@@ -4,7 +4,6 @@ Never run private or arbitrary supplied Lua. Never publish a staged addon.
 import hashlib
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -45,27 +44,6 @@ def fixtures():
             dep("gameobject",1721);dep("gameobject",1722)
     return rows
 
-def hidden_absent(path):
-    text=Path(path).read_text(encoding="utf-8")
-    ids=set();count=None;done=False
-    for line in text.splitlines():
-        match=re.search(r"NQ_STAGE3_INDEX static_hidden_absent count=([0-9]+) ranges=([0-9]+)$",line)
-        if match:
-            assert count is None
-            count=int(match[1]);assert count<=50000
-        match=re.search(r"NQ_STAGE3_RANGES static_hidden_absent (.+)$",line)
-        if match:
-            assert count is not None and not done
-            for value in match[1].split(","):
-                a,*b=map(int,value.split("-"));end=b[0] if b else a
-                assert 1<=a<=end<=16777215 and end-a+1<=50000
-                for qid in range(a,end+1):
-                    assert qid not in ids and len(ids)<count;ids.add(qid)
-        if line.endswith("NQ_STAGE3_END static_hidden_absent"):
-            assert not done and count==len(ids);done=True
-    assert done
-    return ids
-
 def replace_once(text,old,new):
     assert text.count(old)==1, "Staging harness anchor changed"
     return text.replace(old,new)
@@ -73,7 +51,8 @@ def replace_once(text,old,new):
 def main(log):
     log=Path(log).resolve()
     names,hidden,_,structure=read_index(log,structure=True)
-    absent=hidden_absent(log)
+    all_hidden=read_index(log,include_absent=True)[1]
+    absent=all_hidden-hidden
     assert not (set(IDS)&(set(names)|hidden|absent))
     rows=fixtures()
     lua,report=generate(rows,Drafts(),log)
@@ -123,7 +102,7 @@ def main(log):
             raise AssertionError("Full staged compilation failed")
         new_names,new_hidden,_,new_structure=read_index(out,structure=True)
         assert set(new_names)==set(names)|set(IDS)
-        assert new_hidden==hidden and hidden_absent(out)==absent
+        assert new_hidden==hidden and read_index(out,include_absent=True)[1]==all_hidden
         assert all(new_names[q]==name and new_structure[q]==structure[q] for q,name in names.items())
         assert new_structure[IDS[0]][2]=="6,257"
         assert new_structure[IDS[1]][4]=="182"

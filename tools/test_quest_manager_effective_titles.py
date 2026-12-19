@@ -5,13 +5,16 @@ from quest_manager_effective_titles import read_index, verify_titles
 from quest_manager_editor import Drafts, original, ReviewError
 from test_quest_manager_editor import fixture
 
-def fixture_log(name="Original", hidden=False):
+def fixture_log(name="Original", hidden=False, absent=()):
     count = int(hidden)
     row = "2002|" + name.encode("utf-8").hex() + "|" + "|".join(["-"]*20)
     return "\n".join([
         f"NQ_STAGE3_INDEX static_hidden_present count={count} ranges={count}",
         *(["NQ_STAGE3_RANGES static_hidden_present 2002"] if hidden else []),
         "NQ_STAGE3_END static_hidden_present",
+        f"NQ_STAGE3_INDEX static_hidden_absent count={len(absent)} ranges={len(absent)}",
+        *(["NQ_STAGE3_RANGES static_hidden_absent "+",".join(map(str,absent))] if absent else []),
+        "NQ_STAGE3_END static_hidden_absent",
         "NQ_STAGE3_STRUCT_INDEX count=1 columns=22 version=1",
         "NQ_STAGE3_STRUCT 1 "+row,
         "NQ_STAGE3_STRUCT_END count=1",
@@ -49,3 +52,14 @@ class EffectiveTitlesTests(unittest.TestCase):
             self.path.write_text(log, encoding="utf-8")
             with self.assertRaises(ReviewError):
                 read_index(self.path)
+
+    def test_absent_blacklist_required_and_consistent(self):
+        good = fixture_log(absent=(920301,))
+        self.path.write_text(good,encoding="utf-8")
+        self.assertEqual(read_index(self.path,include_absent=True)[1],{920301})
+        for bad in (chr(10).join(l for l in good.splitlines() if "static_hidden_absent" not in l),
+                    good.replace("static_hidden_absent 920301","static_hidden_absent 2002"),
+                    good.replace("static_hidden_absent count=1 ranges=1","static_hidden_absent count=1 ranges=2")):
+            self.path.write_text(bad,encoding="utf-8")
+            with self.assertRaises(ReviewError):
+                read_index(self.path,include_absent=True)

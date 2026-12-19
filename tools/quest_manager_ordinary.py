@@ -99,7 +99,7 @@ def convert(row):
     return data, objectives
 
 def generate(records, drafts, evidence_path):
-    names, hidden, digest = read_index(evidence_path)
+    names, hidden, digest = read_index(evidence_path, include_absent=True)
     rows, report = {}, []
     for row in records:
         if row.get("status") != "Review required":
@@ -128,7 +128,7 @@ def generate(records, drafts, evidence_path):
         "limitations":["No direct condition rows is not proof of eligibility.",
                        "NPC credit is a candidate kill only; scripts and native behaviour unverified.",
                        "Spawn evidence is not a verified marker; item drop and existing client source links must be checked.",
-                       "Absent from selected index does not establish blacklist clearance."]}
+                       "Selected present/absent blacklist index checked; provenance and live progression remain unverified."]}
 
 def save(path, records, drafts, evidence_path):
     target = Path(path)
