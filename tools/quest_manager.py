@@ -15,6 +15,7 @@ import quest_manager_generate as candidate_generator
 import quest_manager_backup as recovery
 import quest_manager_addon_backup as addon_backup
 import quest_manager_objective_review as objective_review
+import quest_manager_master as master
 
 
 class App:
@@ -92,6 +93,10 @@ class App:
         self.sv_backup_button.pack(side="left")
         self.sv_restore_button = ttk.Button(sv_buttons, text="Recover SavedVariables", command=self.restore_sv)
         self.sv_restore_button.pack(side="left", padx=8)
+        self.master_save_button = ttk.Button(sv_buttons, text="Save master revision", command=self.save_master, state="disabled")
+        self.master_save_button.pack(side="left", padx=8)
+        self.master_open_button = ttk.Button(sv_buttons, text="Open master quests", command=self.open_master)
+        self.master_open_button.pack(side="left")
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
         panes = ttk.Panedwindow(panel, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -242,7 +247,7 @@ class App:
         ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=10, column=1, pady=12)
         ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=10, column=0, pady=12)
 
-    def launch(self, operation, folder_recovery=False):
+    def launch(self, operation, folder_recovery=False, master_open=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
@@ -255,15 +260,17 @@ class App:
         self.addon_restore_button.configure(state="disabled")
         self.sv_backup_button.configure(state="disabled")
         self.sv_restore_button.configure(state="disabled")
+        self.master_save_button.configure(state="disabled")
+        self.master_open_button.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
-        self.stop.configure(state="disabled" if folder_recovery else "normal")
+        self.stop.configure(state="disabled" if folder_recovery or master_open else "normal")
         self.status.set("Copying offline addon files. Existing records and files remain unchanged." if folder_recovery else "Reading selected records. Previous review remains unchanged until complete.")
         def worker():
             try:
                 result = operation()
-                self.events.put(("folder_recovery" if folder_recovery else "ok", result))
+                self.events.put(("master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
@@ -287,6 +294,14 @@ class App:
                 self.status.set(value)
             elif kind == "folder_recovery":
                 self.status.set(value)
+            elif kind == "master_open":
+                rows, drafts, revision = value
+                self.records, self.drafts = rows, drafts
+                self.tree.delete(*self.tree.get_children())
+                for index, row in enumerate(rows):
+                    self.tree.insert("", "end", iid=str(index), values=(row["id"], row.get("name", "—"), "Local draft" if drafts.get(row) else row["status"]))
+                self.status.set(f"Master revision {revision} opened for local review; no generation approval.")
+                self.tree.selection_set("0")
             else:
                 self.drafts.clear()
                 self.records = value
@@ -510,6 +525,44 @@ class App:
     def restore_sv(self):
         self.addon_folder_operation(True, savedvariables=True)
 
+    def save_master(self):
+        if self.busy or not self.records:
+            return
+        previous = None
+        choice = messagebox.askyesnocancel("Private master revision",
+                  "Add newly reviewed quests to an existing master revision? Choose No to start a new private register.", parent=self.root)
+        if choice is None:
+            return
+        if choice:
+            previous = filedialog.askopenfilename(parent=self.root, title="Choose previous master revision", filetypes=[("Private master", "*.nqmaster.json")])
+            if not previous:
+                return
+        target = filedialog.asksaveasfilename(parent=self.root, defaultextension=master.SUFFIX,
+                  initialfile="quest-master.nqmaster.json", filetypes=[("Private master", "*.nqmaster.json")])
+        if not target:
+            return
+        count = sum(r["status"] == "Review required" for r in self.records)
+        if not messagebox.askyesno("Save pending master review?",
+                f"Review scope: {count} records. Private source data and proposed edits only. No approval, overwriting, installation or server change. Store outside WoW and GitHub.", parent=self.root):
+            return
+        def work():
+            doc = master.save(target, self.records, self.drafts, previous)
+            return f"Private master revision {doc['revision']} saved: {len(doc['records'])} records. Prior revision preserved; no generation approval."
+        self.launch(work, folder_recovery=True)
+
+    def open_master(self):
+        if self.busy:
+            return
+        try:
+            ids = parse_ids(self.ids.get())
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Choose private master revision", filetypes=[("Private master", "*.nqmaster.json")])
+        if not path or not self.confirm_replace():
+            return
+        self.launch(lambda: master.select(path, ids), master_open=True)
+
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
             "Replace current review?", "A successful new import clears current in-memory drafts. Save them to a local file first if needed.",
@@ -622,6 +675,8 @@ class App:
         self.addon_restore_button.configure(state="disabled" if self.busy else "normal")
         self.sv_backup_button.configure(state="disabled" if self.busy else "normal")
         self.sv_restore_button.configure(state="disabled" if self.busy else "normal")
+        self.master_save_button.configure(state="normal" if not self.busy and any(r["status"] == "Review required" for r in self.records) else "disabled")
+        self.master_open_button.configure(state="disabled" if self.busy else "normal")
         if selected:
             self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
         self.details.configure(state="normal")
