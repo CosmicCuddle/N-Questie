@@ -83,10 +83,9 @@ def requires_reentry(candidate, loaded):
 
 
 def verified_review(records):
-    # read_world returns excluded-only results without connecting. Every
-    # other result can be returned only after verified TLS and grants.
-    return any(row.get("status") in ("Review required", "Not found")
-               for row in records)
+    # Excluded-only returns without connecting; missing records remain
+    # Unverified. Require at least one actual selected quest review.
+    return any(row.get("status") == "Review required" for row in records)
 
 
 def save(profile, path=None):

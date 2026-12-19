@@ -51,6 +51,7 @@ class ProfileTests(unittest.TestCase):
         from dataclasses import replace
         self.assertFalse(verified_review([]))
         self.assertFalse(verified_review([{"status": "Excluded"}]))
+        self.assertFalse(verified_review([{"status": "Unverified"}]))
         self.assertTrue(verified_review([{"status": "Excluded"}, {"status": "Review required"}]))
         self.assertFalse(requires_reentry(self.profile, None))
         self.assertFalse(requires_reentry(self.profile, self.profile))
