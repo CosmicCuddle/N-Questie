@@ -8,6 +8,7 @@ import math
 import struct
 from pathlib import Path
 from quest_manager_review import ReviewError
+from quest_manager_mapdata import map_candidate, SOURCE_BLOBS
 
 
 def read_bounds(path):
@@ -63,14 +64,16 @@ def attach(records, path, cancelled=lambda: False):
         if record["status"] != "Review required":
             continue
         record["mapEvidence"] = {"source": "Local WorldMapArea.dbc", "sha256": digest,
-                                 "status": "Candidate area rectangles only"}
-        record["issues"].append("Candidate rectangles are not verified terrain zones or Questie UiMapIDs. No marker generated.")
+                                 "status": "Candidate area rectangles only",
+                                 "questieMapSourceBlobs": SOURCE_BLOBS}
+        record["issues"].append("Mapped rectangles are candidates, not verified terrain zones or active spawns. DBC and Questie map percentages remain distinct. No marker generated.")
         for entity in record.get("dependencies", []):
             for spawn in entity.get("spawns", []):
                 if cancelled():
                     raise ReviewError("Import cancelled. No data changed.")
                 if spawn["coordinateStatus"] == "unconverted":
-                    points = candidates(spawn["raw"], rows)
+                    points = [map_candidate(spawn["raw"], point)
+                              for point in candidates(spawn["raw"], rows)]
                     spawn["mapCandidates"] = points
                     spawn["coordinateStatus"] = ("ambiguous" if len(points) > 1 else
                                                  "candidate" if points else "unverified")
