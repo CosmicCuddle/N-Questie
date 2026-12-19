@@ -12,6 +12,7 @@ from quest_manager_db import ConnectionInput, read_world, strict_driver_connecti
 from quest_manager_review import QUEST_FIELDS, ADDON_FIELDS, LINKS
 from quest_manager_dependencies import SPAWN_FIELDS
 from quest_manager_loot import FIELDS as LOOT_FIELDS
+from quest_manager_conditions import FIELDS as CONDITION_FIELDS
 
 
 def require(condition, message):
@@ -38,7 +39,7 @@ def sql_fixture():
            "GRANT SELECT ON world_test.* TO 'fixture_reader'@'%';",
            "GRANT SELECT, UPDATE ON world_test.* TO 'fixture_writer'@'%';"]
     def table(name, fields, row):
-        strings = {"LogTitle", "LogDescription", "name"}
+        strings = {"LogTitle", "LogDescription", "name", "ScriptName"}
         defs = ",".join(f"\x60{k}\x60 " + ("VARCHAR(255)" if k in strings else "DOUBLE" if k.startswith("position_") or k=="orientation" else "BIGINT") + " NOT NULL" for k in fields)
         values = ",".join("'" + str(row.get(k, "")) + "'" if k in strings else str(row.get(k, 0)) for k in fields)
         out.append(f"CREATE TABLE {name} ({defs}) ENGINE=InnoDB;")
@@ -65,6 +66,8 @@ def sql_fixture():
           dict(Entry=19, Item=7, Chance=100, LootMode=1, MinCount=1, MaxCount=1))
     table("gameobject_loot_template", LOOT_FIELDS,
           dict(Entry=13, Item=7, Chance=100, LootMode=1, MinCount=1, MaxCount=1))
+    table("conditions", CONDITION_FIELDS, dict(SourceTypeOrReferenceId=19, SourceEntry=2001,
+          ConditionTypeOrReference=8, ConditionValue1=66012, NegativeCondition=1))
     return "\n".join(out)
 
 
@@ -142,6 +145,11 @@ def main():
             {("npc", 12), ("gameobject", 13)}, "Direct/reference loot owner mismatch")
     require(any(len(c["path"]) == 2 for c in candidates), "Reference path missing")
     print("NQ_MANAGER_REAL_LOOT_PASS")
+    evidence = rows[0]["conditionEvidence"]
+    require(evidence["eligibility"] == "unverified" and len(evidence["rows"]) == 1
+            and evidence["rows"][0]["progressionQuestId"] == 66012
+            and evidence["rows"][0]["rewardedRequired"] is False, "Condition evidence mismatch")
+    print("NQ_MANAGER_REAL_CONDITIONS_PASS")
     print("NQ_MANAGER_REAL_TLS_READ_PASS")
     rejected(lambda: read_world(replace(profile, host="127.0.0.1"), [2001]), "connect")
     print("NQ_MANAGER_WRONG_HOST_REJECT_PASS")

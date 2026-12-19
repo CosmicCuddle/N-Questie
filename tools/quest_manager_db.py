@@ -8,6 +8,7 @@ from quest_manager_review import (ADDON_FIELDS, EXCLUDED, LINKS, MAX_BATCH,
                                   MAX_ID, QUEST_FIELDS, ReviewError, preview)
 
 from quest_manager_dependencies import collect, TABLES as DEPENDENCY_TABLES
+from quest_manager_conditions import collect_conditions
 
 MAX_ROWS = 2000
 
@@ -45,7 +46,7 @@ def verify_grants(grants, database):
     usage = re.compile(r"GRANT USAGE ON \*\.\* TO " + account, re.I)
     select = re.compile(r"GRANT SELECT ON " + target +
                         r"(?:\*|\x60([A-Za-z0-9_]+)\x60|([A-Za-z0-9_]+)) TO " + account, re.I)
-    permitted = {"quest_template", "quest_template_addon", *LINKS, *DEPENDENCY_TABLES}
+    permitted = {"quest_template", "quest_template_addon", *LINKS, *DEPENDENCY_TABLES, "conditions"}
     has_select = False
     for grant in grants:
         if not isinstance(grant, str):
@@ -166,6 +167,9 @@ def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_conn
         check_cancel()
         stage = "supporting entities and spawns"
         records = collect(preview(ids, quests, addons, links, seen), query)
+        check_cancel()
+        stage = "direct quest-offer conditions"
+        collect_conditions(records, query)
         check_cancel()
         return records
     except ReviewError:
