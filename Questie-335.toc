@@ -92,6 +92,7 @@ Compat\NQuestieReviewedQuestLevelCorrections.lua
 Compat\NQuestieReviewedEarlyQuestLevels.lua
 Compat\NQuestieReviewedClassicChainLevels.lua
 Compat\NQuestieReviewedStage3Batch01Levels.lua
+Compat\NQuestieReviewedRaidPrerequisites.lua
 
 # Compiler
 Database\compiler.lua

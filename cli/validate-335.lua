@@ -257,6 +257,30 @@ do
     end
 end
 
+local RAID_PREREQUISITES = {}
+do
+    local toc = assert(io.open("Questie-335.toc", "r"))
+    local tocText = toc:read("*a")
+    toc:close()
+    if tocText:find("Compat\\NQuestieReviewedRaidPrerequisites.lua",1,true) then
+        RAID_PREREQUISITES = {
+    [9234] = "Icebane Gauntlets",
+    [9235] = "Icebane Bracers",
+    [9236] = "Icebane Breastplate",
+    [9237] = "Glacial Cloak",
+    [9238] = "Glacial Wrists",
+    [9239] = "Glacial Gloves",
+    [9240] = "Glacial Vest",
+    [9241] = "Polar Bracers",
+    [9242] = "Polar Gloves",
+    [9243] = "Polar Tunic",
+    [9244] = "Icy Scale Bracers",
+    [9245] = "Icy Scale Gauntlets",
+    [9246] = "Icy Scale Breastplate",
+        }
+    end
+end
+
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
 local ALLOWED = {
@@ -275,6 +299,10 @@ for id, v in pairs(LEVEL_CORRECTIONS) do
     if v[1] ~= v[3] then f[QK.requiredLevel] = true end
     if v[2] ~= v[4] then f[QK.questLevel] = true end
     ALLOWED.questData[id] = f
+end
+for id in pairs(RAID_PREREQUISITES) do
+    assert(ALLOWED.questData[id] == nil, "overlapping raid correction "..id)
+    ALLOWED.questData[id] = {[QK.preQuestSingle]=true}
 end
 
 -------------------------------------------------------------------------------
@@ -1216,6 +1244,18 @@ local function run()
             end
         end
     end
+    local raidCount = 0
+    for id, name in pairs(RAID_PREREQUISITES) do
+        raidCount = raidCount + 1
+        local bq, aq = before[id], QuestieDB.questData[id]
+        check(bq and aq and aq[QK.name] == name, "raid prerequisite identity "..id)
+        if bq and aq then
+            check((bq[QK.preQuestSingle] == nil or bq[QK.preQuestSingle] == ser({}))
+                and (bq[QK.preQuestGroup] == nil or bq[QK.preQuestGroup] == ser({})), "raid original prerequisite absent "..id)
+            check(ser(aq[QK.preQuestSingle]) == ser({9233}), "raid exact prerequisite "..id)
+        end
+    end
+    print("[validate-335] raid prerequisites asserted: "..raidCount)
     print("[validate-335] level corrections asserted: " .. levelCount)
     local expectedCount = tonumber(os.getenv("NQ_VALIDATE_EXPECT_LEVEL_COUNT") or "")
     if expectedCount then
@@ -1297,6 +1337,20 @@ local function run()
             check(Q(id, "requiredLevel") == v[3] and Q(id, "questLevel") == v[4],
                   "compiled " .. id .. " levels " .. v[3] .. "/" .. v[4])
         end
+        local complete = Questie.db.char.complete
+        local old = complete[9233]
+        local hidden = QuestieCorrections.hiddenQuests
+        for id in pairs(RAID_PREREQUISITES) do
+            local prereq = Q(id,"preQuestSingle")
+            check(ser(prereq) == ser({9233}), "compiled raid prerequisite "..id)
+            complete[9233] = nil
+            check(not QuestieDB:IsPreQuestSingleFulfilled(prereq), "missing Handbook blocks prerequisite "..id)
+            check(hidden[id] == true and not QuestieDB.IsDoable(id), "raid stays hidden before Handbook "..id)
+            complete[9233] = true
+            check(QuestieDB:IsPreQuestSingleFulfilled(prereq), "completed Handbook satisfies prerequisite "..id)
+            check(hidden[id] == true and not QuestieDB.IsDoable(id), "raid stays hidden after Handbook "..id)
+        end
+        complete[9233] = old
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.
         -- Runtime overrides (QuestieDB.questDataOverrides) are applied on top of
@@ -1305,7 +1359,7 @@ local function run()
         local overrides, saved, overrideCount = QuestieDB.questDataOverrides, {}, 0
         for id, v in pairs(overrides) do
             saved[id] = v; overrideCount = overrideCount + 1
-            check(not LEVEL_CORRECTIONS[id] and id ~= 1203 and id ~= 2001,
+            check(not LEVEL_CORRECTIONS[id] and not RAID_PREREQUISITES[id] and id ~= 1203 and id ~= 2001,
                   "runtime questDataOverrides shadows N-Questie corrected quest " .. tostring(id))
         end
         for id in pairs(saved) do overrides[id] = nil end
