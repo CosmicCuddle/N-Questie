@@ -1317,6 +1317,24 @@ local function run()
             emitRanges("compiled", ids)
             emitRanges("static_hidden_present", hidden)
             emitRanges("static_hidden_absent", missing)
+            -- Ordered public level pairs from the effective query, with runtime
+            -- overrides restored. IDs are in the preceding compiled ranges.
+            -- Each record is 3 bytes: u8 minimum level, signed big-endian i16
+            -- quest level (preserves -1 scaling). No private data is read.
+            print("NQ_STAGE3_LEVEL_INDEX count="..#ids.." bytes_per_record=3")
+            for i = 1, #ids, 100 do
+                local chunk = {}
+                for j = i, math.min(i+99,#ids) do
+                    local required, quest = Q(ids[j], "requiredLevel"), Q(ids[j], "questLevel")
+                    assert(type(required) == "number" and required == math.floor(required) and required >= 0 and required <= 255,
+                        "invalid public minimum level at quest "..ids[j])
+                    assert(type(quest) == "number" and quest == math.floor(quest) and quest >= -32768 and quest <= 32767,
+                        "invalid public quest level at quest "..ids[j])
+                    chunk[#chunk+1] = string.format("%02x%04x", required, quest % 65536)
+                end
+                print("NQ_STAGE3_LEVELS "..i.." "..table.concat(chunk))
+            end
+            print("NQ_STAGE3_LEVEL_END count="..#ids)
         end
     end
 
