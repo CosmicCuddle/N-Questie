@@ -112,11 +112,11 @@ InCombatLockdown=function() return false end
 local function loadModule(name) assert(loadfile("Modules/Libs/"..name..".lua"))() end
 local toc=assert(io.open("Questie-335.toc")):read("*a")
 local order=toc:find("Questie.lua\n",1,true)
-for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionRewardBatch02","NQuestieProgressionPilotActivation"}) do
+for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionRewardBatch02","NQuestieProgressionCompoundAV","NQuestieProgressionPilotActivation"}) do
     local pos=toc:find("Modules\\Libs\\"..name..".lua",1,true)
     check(pos and order and pos>order,"activation TOC ordering");order=pos
 end
-loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRewardBatch02");loadModule("NQuestieProgressionRefresh")
+loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRewardBatch02");loadModule("NQuestieProgressionCompoundAV");loadModule("NQuestieProgressionRefresh")
 loadModule("NQuestieProgressionPilotActivation")
 check(not listener and #timers==0,"non-335 inert")
 QuestieCompat.Is335=true
@@ -208,3 +208,42 @@ batch[1].source="";retry();batch[1].source=source
 m("NQuestieProgressionRewardBatch02").Rows=nil;retry()
 m("NQuestieProgressionRewardBatch02").Rows=batch
 print("STAGE4_BATCH02_ACTIVATION_PASS checks="..checks)
+checks=0
+local compound=m("NQuestieProgressionCompoundAV").Rows
+local function installCompound()
+    activation.private.installed=nil
+    installed=nil
+    loadModule("NQuestieProgressionPilotActivation")
+    check(installed~=nil,"combined evaluator installed")
+end
+installCompound()
+local function eval(id,mask,av,accepted,completed)
+    return installed.Evaluate(id,{raw=18,effective=1,limit=1,age=0,enabled=true,
+        rewardMask=mask,compoundMask=av},accepted,completed)
+end
+for _,mask in ipairs({0,16}) do
+    for av=0,3 do
+        check(eval(8271,mask,av)==(mask==16 and av%2==0 and "not-blocked" or "locked"),"Stormpike exact")
+        check(eval(8272,mask,av)==(mask==16 and math.floor(av/2)==0 and "not-blocked" or "locked"),"Frostwolf exact")
+    end
+end
+check(eval(8271,16,nil)=="unknown","missing ordinary evidence")
+check(eval(8271,0,0,true,false)=="protected","accepted")
+check(eval(8272,0,0,false,true)=="protected","history")
+check(eval(8320,0,0)=="locked" and eval(8320,4,0)=="not-blocked","original pilot")
+check(eval(7161,0,0)=="not-blocked" and eval(7161,128,0)=="locked","original batch02")
+check(eval(109681,0,0)=="unknown","missing restored quest held")
+check(eval(10445,0,0)=="unknown","blacklist held")
+local excluded=compound[1].excludeQuest
+compound[1].excludeQuest=7181;installCompound()
+check(eval(8271,0,0)=="unknown" and eval(8272,0,0)=="unknown","invalid compound atomically omitted")
+check(eval(8320,0,0)=="locked" and eval(11451,0,0)=="locked","28 survive invalid compound")
+compound[1].excludeQuest=excluded
+local source=compound[1].source
+compound[1].source="";installCompound()
+check(eval(8271,0,0)=="unknown" and eval(11451,0,0)=="locked","invalid metadata safe fallback")
+compound[1].source=source
+m("NQuestieProgressionCompoundAV").Rows=nil;installCompound()
+check(eval(8271,0,0)=="unknown" and eval(7161,128,0)=="locked","missing compound safe fallback")
+m("NQuestieProgressionCompoundAV").Rows=compound
+print("STAGE4_COMPOUND_ACTIVATION_PASS checks="..checks)

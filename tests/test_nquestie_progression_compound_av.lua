@@ -55,5 +55,5 @@ check(not q2.Receive(decode("R3","16"),true),"Q2 refuses Q3 downgrade or upgrade
 check(q2.Receive(decode("R2","16"),true),"Q2 remains compatible")
 check(e.Evaluate(8271,q2.GetState())=="unknown","no compound evidence in Q2")
 local f=assert(io.open("Questie-335.toc","r"));local toc=f:read("*a");f:close()
-check(not toc:find("NQuestieProgressionCompoundAV.lua",1,true),"no compound activation")
+check(toc:find("NQuestieProgressionCompoundAV.lua",1,true),"approved compound catalogue loaded")
 print("STAGE4_COMPOUND_AV_PASS checks="..n)

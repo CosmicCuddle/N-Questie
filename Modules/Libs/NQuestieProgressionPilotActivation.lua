@@ -1,4 +1,4 @@
--- Owner-approved isolated 12 + 16 quest restrictions; server option default OFF.
+-- Owner-approved isolated 12 + 16 + 2 quest restrictions; server option default OFF.
 -- Loaded after all Questie modules; no settings or SavedVariables writes.
 if not QuestieCompat or not QuestieCompat.Is335 then return end
 local module=QuestieLoader:CreateModule("NQuestieProgressionPilotActivation")
@@ -40,5 +40,28 @@ local evaluator=new(rows)
 if not evaluator and #rows>pilotCount then
     for i=#rows,pilotCount+1,-1 do rows[i]=nil end
     evaluator=new(rows)
+end
+-- Append the two approved compound conditions atomically. A damaged
+-- compound catalogue must never disable the previously approved evaluator.
+if evaluator and #rows==28 then
+    local compound=QuestieLoader:ImportModule("NQuestieProgressionCompoundAV").Rows
+    local expected={[8271]=7202,[8272]=7181}
+    local count=0
+    local valid=type(compound)=="table" and #compound==2
+    if valid then
+        for index,row in pairs(compound) do
+            if type(index)~="number" or index<1 or index>2 or index~=math.floor(index)
+                or type(row)~="table" or row.kind~="av-compound" or row.rewardQuest~=66005
+                or not expected[row.quest] or expected[row.quest]~=row.excludeQuest then
+                valid=false;break
+            end
+            expected[row.quest]=nil
+            rows[#rows+1]=row
+            count=count+1
+        end
+    end
+    if valid and count==2 and not next(expected) then
+        evaluator=new(rows) or evaluator
+    end
 end
 if evaluator and refresh.Install(evaluator) then module.private.installed=true end
