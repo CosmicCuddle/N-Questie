@@ -3,11 +3,12 @@ import json
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog
+from tkinter import ttk, filedialog, messagebox
 
 from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
 from quest_manager_db import ConnectionInput, read_world
 from quest_manager_coordinates import attach as attach_map_evidence
+import quest_manager_profiles as profiles
 
 
 class App:
@@ -21,6 +22,7 @@ class App:
         self.events = queue.Queue()
         self.busy = False
         self.records = []
+        self.pending_profile = None
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
         self.status = tk.StringVar(value="Select a local HeidiSQL world export.")
@@ -109,7 +111,7 @@ class App:
         for row, (key, label, default) in enumerate((
             ("host", "Certificate-matching host", ""), ("port", "Port", "3306"),
             ("database", "World database", ""), ("user", "Dedicated SELECT-only user", ""),
-            ("ca", "Trusted CA certificate", ""), ("password", "Password (session only)", "")
+            ("ca", "Trusted CA certificate", ""), ("password", "Password", "")
         )):
             ttk.Label(dialog, text=label).grid(row=row, column=0, padx=12, pady=6, sticky="w")
             entry = ttk.Entry(dialog, width=42, show="*" if key=="password" else "")
@@ -132,8 +134,43 @@ class App:
                 dbc.delete(0, "end")
                 dbc.insert(0, path)
         ttk.Button(dialog, text="Browse", command=browse_dbc).grid(row=6, column=2, padx=6)
-        message = tk.StringVar(value="Use a dedicated read-only TEST world account. No credentials are saved.")
-        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=7, column=0, columnspan=3, padx=12, pady=8)
+        message = tk.StringVar(value="Use a dedicated read-only TEST world account. Saving is optional.")
+        remember = tk.BooleanVar(value=False)
+        loaded = [None]
+        def load_saved():
+            try:
+                saved = profiles.load()
+            except ReviewError as error:
+                message.set(str(error))
+                return
+            loaded[0] = saved
+            for key, entry in values.items():
+                entry.delete(0, "end")
+                entry.insert(0, str(getattr(saved, key)))
+            message.set("Saved connection loaded. Verify access again before use.")
+        def forget_saved():
+            if not messagebox.askyesno("Forget saved connection",
+                                      "Remove the saved connection from this Windows account?",
+                                      parent=dialog):
+                return
+            try:
+                profiles.forget()
+            except ReviewError as error:
+                message.set(str(error))
+                return
+            loaded[0] = None
+            values["password"].delete(0, "end")
+            remember.set(False)
+            message.set("Saved connection removed. No server changes.")
+        profile_state = "normal" if profiles.supported() else "disabled"
+        ttk.Button(dialog, text="Load saved connection", command=load_saved,
+                   state=profile_state).grid(row=7, column=0, padx=8, pady=6)
+        ttk.Button(dialog, text="Forget saved connection", command=forget_saved,
+                   state=profile_state).grid(row=7, column=1, padx=8, pady=6)
+        ttk.Checkbutton(dialog, text="Save / replace connection after successful review (Windows protected)",
+                        variable=remember, state=profile_state).grid(row=8, column=0, columnspan=3,
+                                                                      sticky="w", padx=12, pady=6)
+        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=9, column=0, columnspan=3, padx=12, pady=8)
         def submit():
             try:
                 data = {key: entry.get() for key, entry in values.items()}
@@ -143,6 +180,14 @@ class App:
             except (ReviewError, ValueError):
                 message.set("Check host, port, database, read-only user, password and CA file.")
                 return
+            if (loaded[0] is not None and profiles.endpoint(profile) != profiles.endpoint(loaded[0])
+                    and profile.password == loaded[0].password):
+                values["password"].delete(0, "end")
+                loaded[0] = None
+                message.set("Connection details changed. Re-enter the password for this endpoint.")
+                return
+            self.pending_profile = profile if remember.get() and profiles.supported() else None
+            loaded[0] = None
             values["password"].delete(0, "end")
             dbc_path = dbc.get().strip()
             dialog.destroy()
@@ -152,8 +197,8 @@ class App:
                     attach_map_evidence(records, dbc_path, self.cancel.is_set)
                 return records
             self.launch(operation)
-        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=8, column=1, pady=12)
-        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=8, column=0, pady=12)
+        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=10, column=1, pady=12)
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=10, column=0, pady=12)
 
     def launch(self, operation):
         self.busy = True
@@ -179,6 +224,7 @@ class App:
             pass
         else:
             self.busy = False
+            pending, self.pending_profile = self.pending_profile, None
             self.run.configure(state="normal")
             self.direct.configure(state="normal")
             self.stop.configure(state="disabled")
@@ -192,7 +238,14 @@ class App:
                 for index, row in enumerate(value):
                     self.tree.insert("", "end", iid=str(index),
                                      values=(row["id"], row.get("name", "—"), row["status"]))
-                self.status.set(f"{len(value)} selected records reviewed. Generation is not available in this slice.")
+                status = f"{len(value)} selected records reviewed. Generation is not available in this slice."
+                if pending is not None:
+                    try:
+                        profiles.save(pending)
+                        status += " Protected connection saved locally."
+                    except ReviewError:
+                        status += " Review succeeded; protected connection could not be saved."
+                self.status.set(status)
                 if value:
                     self.tree.selection_set("0")
                     self.show()
