@@ -9,7 +9,7 @@ from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
 from quest_manager_db import ConnectionInput, read_world
 from quest_manager_coordinates import attach as attach_map_evidence
 import quest_manager_profiles as profiles
-from quest_manager_editor import Drafts, original, draft
+from quest_manager_editor import Drafts, original, draft, SLOTS
 
 
 class App:
@@ -288,29 +288,49 @@ class App:
             return
         fields = existing["fields"] if existing else initial
         dialog = tk.Toplevel(self.root)
-        dialog.title("Local quest text draft")
-        dialog.geometry("800x560")
-        dialog.minsize(620, 440)
+        dialog.title("Local quest draft")
+        dialog.geometry("860x680")
+        dialog.minsize(700, 600)
         dialog.transient(self.root)
         dialog.grab_set()
         panel = ttk.Frame(dialog, padding=14)
         panel.pack(fill="both", expand=True)
         ttk.Label(panel, text=f"Quest {record['id']} - local candidate only",
                   font=("Segoe UI", 16, "bold")).pack(anchor="w")
-        ttk.Label(panel, text="Quest title").pack(anchor="w", pady=(12, 2))
-        name = ttk.Entry(panel)
+        tabs = ttk.Notebook(panel)
+        tabs.pack(fill="both", expand=True, pady=8)
+        text_tab = ttk.Frame(tabs, padding=10)
+        objectives_tab = ttk.Frame(tabs, padding=10)
+        tabs.add(text_tab, text="Quest text")
+        tabs.add(objectives_tab, text="Objective slots")
+        ttk.Label(text_tab, text="Quest title").pack(anchor="w", pady=(12, 2))
+        name = ttk.Entry(text_tab)
         name.insert(0, fields["LogTitle"])
         name.pack(fill="x", pady=(0, 10))
-        ttk.Label(panel, text="Quest log description").pack(anchor="w")
-        description = tk.Text(panel, wrap="word", height=8, font=("Segoe UI", 12))
+        ttk.Label(text_tab, text="Quest log description").pack(anchor="w")
+        description = tk.Text(text_tab, wrap="word", height=8, font=("Segoe UI", 12))
         description.insert("1.0", fields["LogDescription"])
         description.pack(fill="both", expand=True)
-        message = tk.StringVar(value="Original imported data remains unchanged. Objectives, relationships and progression are read-only.")
+        entries = {}
+        for col, label in enumerate(("Objective", "Entry ID", "Required count")):
+            ttk.Label(objectives_tab, text=label).grid(row=0, column=col, padx=6, sticky="w")
+        for i, (kind, entry, count) in enumerate(SLOTS, 1):
+            label = ("NPC / object " if kind == "entity" else "Item ") + entry[-1]
+            ttk.Label(objectives_tab, text=label).grid(row=i, column=0, padx=6, sticky="w")
+            for col, key in ((1, entry), (2, count)):
+                widget = ttk.Entry(objectives_tab, width=15)
+                widget.insert(0, str(fields[key]))
+                widget.grid(row=i, column=col, padx=6, pady=2)
+                entries[key] = widget
+        ttk.Label(objectives_tab, text="Negative entity ID = gameobject; positive = NPC credit. 0 / 0 = unused. Changing objectives requires new evidence.",
+                  wraplength=650).grid(row=len(SLOTS)+1, column=0, columnspan=3, sticky="w", pady=8)
+        message = tk.StringVar(value="Original imported data remains unchanged. Relationships and progression are read-only. Objective edits require revalidation.")
         ttk.Label(panel, textvariable=message, wraplength=600).pack(anchor="w", pady=8)
         actions = ttk.Frame(panel)
         actions.pack(fill="x")
         def save_candidate():
             values = {"LogTitle": name.get(), "LogDescription": description.get("1.0", "end-1c")}
+            values.update({key: widget.get() for key, widget in entries.items()})
             try:
                 candidate = draft(record, values)
             except ReviewError as error:
