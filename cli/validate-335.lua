@@ -1494,6 +1494,21 @@ local function run()
                 print("NQ_STAGE3_STRUCT "..i.." "..table.concat(chunk,";"))
             end
             print("NQ_STAGE3_STRUCT_END count="..#ids)
+            -- Focused public-data diagnostic for the restored Alliance chain.
+            -- No gameplay changes, private world data, or character data.
+            for _, id in ipairs({344,1748,9023,9562,12580,17804,29611}) do
+                local npc = QuestieDB.QueryNPCSingle
+                local spawns = npc(id,"spawns") or {}
+                local count = 0
+                for _, points in pairs(spawns) do count = count + #points end
+                print("NQ_ONYXIA_NPC "..id.."|"..hexName(npc(id,"name")).."|"..
+                    list(npc(id,"questStarts")).."|"..list(npc(id,"questEnds")).."|"..count)
+            end
+            local item = QuestieDB.QueryItemSingle
+            print("NQ_ONYXIA_ITEM 11446|"..hexName(item(11446,"name")).."|"..
+                scalar(item(11446,"startQuest")).."|"..list(item(11446,"npcDrops")).."|"..
+                list(item(11446,"objectDrops")).."|"..list(item(11446,"itemDrops")))
+
         end
     end
 
