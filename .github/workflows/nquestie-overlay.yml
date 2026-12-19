@@ -118,6 +118,8 @@ jobs:
           grep -Fq 'NQuestieProgressionPilotActivation.lua' Questie-335.toc
       - name: Test approved second exact reward batch
         run: lua5.1 tests/test_nquestie_progression_reward_batch02.lua
+      - name: Test optional compound AV evidence and exact AND conditions
+        run: lua5.1 tests/test_nquestie_progression_compound_av.lua
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)

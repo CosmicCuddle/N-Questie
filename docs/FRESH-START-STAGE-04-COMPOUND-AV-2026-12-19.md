@@ -1,0 +1,3 @@
+# Compound AV development evidence
+
+Optional Q3 codec and service factory mode "compound" match server's fixed extension. R3 separates lower 18 progression bits from two ordinary exact reward bits (7202,7181). Pending Q2 refuses R3 and pending Q3 refuses R2, even if masks are zero. Snapshot copy and change/refresh signature includes ordinary bits. Exact two-ID evaluator validates both faction-specific predicates; no unknown evidence treated as false. Existing production/development bootstrap still requests Q2, no TOC, activation, data or server config changes. Two-row proposal outside TOC. Native testing and separately approved activation required. Korrak template repeatability/starter discrepancies remain separate and unresolved.

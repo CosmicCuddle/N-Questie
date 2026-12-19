@@ -7,7 +7,7 @@ local function new(service,offers,journey,after,ready)
     local function signature(state)
         if not state then return "unknown" end
         return table.concat({state.character,state.realm,tostring(state.raw),tostring(state.effective),
-            tostring(state.limit),tostring(state.enabled),tostring(state.rewardMask)},"\031")
+            tostring(state.limit),tostring(state.enabled),tostring(state.rewardMask),tostring(state.compoundMask)},"\031")
     end
     local function schedule(delay)
         if scheduled or stopped or not pending then return end

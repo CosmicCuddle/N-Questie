@@ -15,7 +15,9 @@ end
 local function validRule(r)
     return type(r)=="table" and r.reviewed==true and type(r.source)=="string" and #r.source>0
         and (((r.kind=="passed" or r.kind=="before") and stage(r.stage) and r.stage>0)
-            or ((r.kind=="rewarded" or r.kind=="not-rewarded") and id(r.rewardQuest) and r.rewardQuest>=66001 and r.rewardQuest<=66018))
+            or ((r.kind=="rewarded" or r.kind=="not-rewarded") and id(r.rewardQuest) and r.rewardQuest>=66001 and r.rewardQuest<=66018)
+            or (r.kind=="av-compound" and r.rewardQuest==66005 and ((r.quest==8271 and r.excludeQuest==7202)
+                or (r.quest==8272 and r.excludeQuest==7181))))
 end
 local function new(rows)
     -- Validate the entire batch before use; duplicate IDs or ambiguous data
@@ -27,7 +29,7 @@ local function new(rows)
         if not id(k) or type(r)~="table" or not id(r.quest) or not validRule(r)
             or rules[r.quest] then return nil,"invalid or duplicate rule" end
         count=count+1
-        rules[r.quest]={kind=r.kind,stage=r.stage,rewardQuest=r.rewardQuest,source=r.source}
+        rules[r.quest]={kind=r.kind,stage=r.stage,rewardQuest=r.rewardQuest,excludeQuest=r.excludeQuest,source=r.source}
     end
     if count~=#rows then return nil,"sparse catalogue" end
     for i=1,count do if not rows[i] then return nil,"sparse catalogue" end end
@@ -44,12 +46,21 @@ local function new(rows)
         -- Pinned IP hasPassedProgression uses enabled, configured limit
         -- and effective stage. isBeforeProgression uses effective only.
         -- Disabled IP is intentionally unknown for display, not a new gate.
-        if r.kind=="rewarded" or r.kind=="not-rewarded" then
+        if r.kind=="rewarded" or r.kind=="not-rewarded" or r.kind=="av-compound" then
             local mask=state.rewardMask
             if type(mask)~="number" or mask<0 or mask>262143 or mask~=math.floor(mask) then
                 return "unknown","reward-evidence-unavailable"
             end
             local rewarded=math.floor(mask/2^(r.rewardQuest-66001))%2==1
+            if r.kind=="av-compound" then
+                local av=state.compoundMask
+                if type(av)~="number" or av<0 or av>3 or av~=math.floor(av) then
+                    return "unknown","compound-evidence-unavailable"
+                end
+                local excluded=math.floor(av/(r.excludeQuest==7202 and 1 or 2))%2==1
+                if not rewarded or excluded then return "locked","compound-reward-condition" end
+                return "not-blocked","compound-reward-predicate-passed"
+            end
             if r.kind=="rewarded" and not rewarded then
                 return "locked","required-reward-missing"
             elseif r.kind=="not-rewarded" and rewarded then
