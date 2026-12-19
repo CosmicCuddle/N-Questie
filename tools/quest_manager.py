@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 
 from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
+from quest_manager_db import ConnectionInput, read_world
 
 
 class App:
@@ -45,6 +46,8 @@ class App:
         buttons.pack(fill="x", pady=10)
         self.run = ttk.Button(buttons, text="Review selected quests", command=self.start)
         self.run.pack(side="left")
+        self.direct = ttk.Button(buttons, text="Read database", command=self.start_direct)
+        self.direct.pack(side="left", padx=(8, 0))
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
         self.stop.pack(side="left", padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
@@ -87,14 +90,65 @@ class App:
         except ReviewError as error:
             self.status.set(str(error))
             return
+        self.launch(lambda: preview(ids, *read_snapshot(path, ids, self.cancel.is_set)))
+
+    def start_direct(self):
+        if self.busy:
+            return
+        try:
+            ids = parse_ids(self.ids.get())
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Read-only world connection")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        values = {}
+        for row, (key, label, default) in enumerate((
+            ("host", "Certificate-matching host", ""), ("port", "Port", "3306"),
+            ("database", "World database", ""), ("user", "Dedicated SELECT-only user", ""),
+            ("ca", "Trusted CA certificate", ""), ("password", "Password (session only)", "")
+        )):
+            ttk.Label(dialog, text=label).grid(row=row, column=0, padx=12, pady=6, sticky="w")
+            entry = ttk.Entry(dialog, width=42, show="*" if key=="password" else "")
+            entry.insert(0, default)
+            entry.grid(row=row, column=1, padx=12, pady=6, sticky="ew")
+            values[key] = entry
+            if key=="ca":
+                def browse_ca():
+                    path = filedialog.askopenfilename(parent=dialog, filetypes=[("Certificates", "*.pem *.crt *.cer"), ("All files", "*.*")])
+                    if path:
+                        values["ca"].delete(0, "end")
+                        values["ca"].insert(0, path)
+                ttk.Button(dialog, text="Browse", command=browse_ca).grid(row=row, column=2, padx=6)
+        message = tk.StringVar(value="Use a dedicated read-only TEST world account. No credentials are saved.")
+        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=6, column=0, columnspan=3, padx=12, pady=8)
+        def submit():
+            try:
+                data = {key: entry.get() for key, entry in values.items()}
+                data["port"] = int(data["port"])
+                profile = ConnectionInput(**data)
+                profile.validate()
+            except (ReviewError, ValueError):
+                message.set("Check host, port, database, read-only user, password and CA file.")
+                return
+            values["password"].delete(0, "end")
+            dialog.destroy()
+            self.launch(lambda: read_world(profile, ids, self.cancel.is_set))
+        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=7, column=1, pady=12)
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=7, column=0, pady=12)
+
+    def launch(self, operation):
         self.busy = True
         self.cancel.clear()
         self.run.configure(state="disabled")
+        self.direct.configure(state="disabled")
         self.stop.configure(state="normal")
         self.status.set("Reading selected records. Previous review remains unchanged until complete.")
         def worker():
             try:
-                result = preview(ids, *read_snapshot(path, ids, self.cancel.is_set))
+                result = operation()
                 self.events.put(("ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
@@ -110,6 +164,7 @@ class App:
         else:
             self.busy = False
             self.run.configure(state="normal")
+            self.direct.configure(state="normal")
             self.stop.configure(state="disabled")
             if self.cancel.is_set():
                 self.status.set("Import cancelled. Previous review retained.")
