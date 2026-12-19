@@ -12,7 +12,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 LOADER = ROOT / "Compat/NQuestieCustomQuestLoader.lua"
 TESTS = ROOT / "tests/compat/nq_custom_loader_safety.lua"
-EXPECTED_LOADER_BLOB_SHA1 = "e037c8583fdc5f955263170702e8c3089a8ac82b"
+# Owner-approved revision 12: reviewed restored pair, atomic admission and sourceItemId.
+EXPECTED_LOADER_BLOB_SHA1 = "0f7e0f94475cfd06f5d3f0356797f25d28922098"
 
 def assert_source_revision():
     data = LOADER.read_bytes()

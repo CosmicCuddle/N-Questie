@@ -43,13 +43,7 @@ jobs:
           NQ_STAGE3_PUBLIC_INDEX: ${{ github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' && '1' || '0' }}
         run: lua cli/validate-335.lua
 
-      - name: Validate dormant restored pair through real compiler
-        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
-        env:
-          NQ_VALIDATE_EXPECT_LEVEL_COUNT: '58'
-          NQ_VALIDATE_FIXTURE: 'tests/fixtures/restored_blood_knight_candidate.lua'
-        run: lua cli/validate-335.lua
-
+      # Restored pair now runs through normal TOC and compiler above.
       - name: Negative tests (synthetic faults must fail the harness)
         env:
           LUA: lua

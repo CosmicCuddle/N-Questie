@@ -80,7 +80,7 @@ jobs:
         run: lua5.1 tests/test_nquestie_raid_prerequisites.lua
       - name: Test guarded Onyxia relationship batch 01
         run: lua5.1 tests/test_nquestie_onyxia_relationships.lua
-      - name: Test dormant restored Blood Knight candidate
+      - name: Test restored Blood Knight draft and active loader
         run: |
           luac5.1 -p tests/compat/nq_restored_loader_candidate.lua
           lua5.1 tests/test_nquestie_restored_blood_knight.lua

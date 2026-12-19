@@ -342,7 +342,13 @@ if RESTORED_RELATIONSHIPS then
 end
 -- The positive restoration fixture is explicitly test-only. Export and
 -- coverage paths already reject all NQ_VALIDATE_FIXTURE executions.
-local RESTORED_CANDIDATE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/restored_blood_knight_candidate.lua"
+local RESTORED_ACTIVE=false
+do
+    local f=assert(io.open("Questie-335.toc","r"))
+    RESTORED_ACTIVE=f:read("*a"):find("NQuestieProgressionRestoredBloodKnight.lua",1,true)~=nil
+    f:close()
+end
+local RESTORED_CANDIDATE=not RESTORED_ACTIVE and os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/restored_blood_knight_candidate.lua"
 -- Allow-list only the level fields that actually change.
 for id, v in pairs(LEVEL_CORRECTIONS) do
     local f = {}
@@ -368,7 +374,7 @@ if BOLVAR_MARKER then
     ALLOWED.npcData[1748]=fields
 end
 
-if RESTORED_CANDIDATE then
+if RESTORED_ACTIVE or RESTORED_CANDIDATE then
     assert(not ALLOWED.questData[109681] and not ALLOWED.questData[109684])
     ALLOWED.questData[109681]="*"
     ALLOWED.questData[109684]="*"
@@ -1376,7 +1382,7 @@ local function run()
             check(found==(id~=9681),"restored reverse relation "..id)
         end
     end
-    if RESTORED_CANDIDATE then
+    if RESTORED_ACTIVE or RESTORED_CANDIDATE then
         local a,b=QuestieDB.questData[109681],QuestieDB.questData[109684]
         check(not snapshots.before.questData[109681] and not snapshots.before.questData[109684],"restored candidate IDs absent before test")
         check(a and b,"both restored rows admitted in full DB")
@@ -1519,7 +1525,7 @@ local function run()
             end
             check(hidden[7381] and hidden[7382],"Korrak blacklist preserved")
         end
-        if RESTORED_CANDIDATE then
+        if RESTORED_ACTIVE or RESTORED_CANDIDATE then
             for id,start in pairs({[109681]=17717,[109684]=17718}) do
                 local finish=start==17717 and 17718 or 17717
                 check(Q(id,"requiredLevel")==12 and Q(id,"questLevel")==-1,"compiled scaled level "..id)
@@ -1551,7 +1557,7 @@ local function run()
             Questie.db.char.complete={}
             check(not QuestieDB:IsPreQuestSingleFulfilled(alt),"no predecessor blocks")
             Questie.db.char.complete=oldComplete
-            print("RESTORED_FULL_DB_CANDIDATE_PASS")
+            print(RESTORED_ACTIVE and "RESTORED_FULL_DB_ACTIVE_PASS" or "RESTORED_FULL_DB_CANDIDATE_PASS")
         end
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.

@@ -112,11 +112,11 @@ InCombatLockdown=function() return false end
 local function loadModule(name) assert(loadfile("Modules/Libs/"..name..".lua"))() end
 local toc=assert(io.open("Questie-335.toc")):read("*a")
 local order=toc:find("Questie.lua\n",1,true)
-for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionRewardBatch02","NQuestieProgressionCompoundAV","NQuestieProgressionPilotActivation"}) do
+for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionRewardBatch02","NQuestieProgressionCompoundAV","NQuestieProgressionRestoredBloodKnight","NQuestieProgressionPilotActivation"}) do
     local pos=toc:find("Modules\\Libs\\"..name..".lua",1,true)
     check(pos and order and pos>order,"activation TOC ordering");order=pos
 end
-loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRewardBatch02");loadModule("NQuestieProgressionCompoundAV");loadModule("NQuestieProgressionRefresh")
+loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRewardBatch02");loadModule("NQuestieProgressionCompoundAV");loadModule("NQuestieProgressionRestoredBloodKnight");loadModule("NQuestieProgressionRefresh")
 loadModule("NQuestieProgressionPilotActivation")
 check(not listener and #timers==0,"non-335 inert")
 QuestieCompat.Is335=true
@@ -177,7 +177,7 @@ for _,row in ipairs(batch) do
     Questie.db.char.complete[row.quest]=nil
 end
 for _,id in ipairs({8271,8272,10445,9260,9261,9262,9263,9264,9265,7401,7402,
-    7421,7422,7423,7424,7425,7426,7427,7428,7381,7382,109681,109684,1207,2001}) do
+    7421,7422,7423,7424,7425,7426,7427,7428,7381,7382,1207,2001}) do
     snapshot(262143);check(not available.IsProgressionOfferLocked(id),"held or unrelated")
     snapshot(0);check(not available.IsProgressionOfferLocked(id),"held or unrelated")
 end
@@ -232,7 +232,7 @@ check(eval(8271,0,0,true,false)=="protected","accepted")
 check(eval(8272,0,0,false,true)=="protected","history")
 check(eval(8320,0,0)=="locked" and eval(8320,4,0)=="not-blocked","original pilot")
 check(eval(7161,0,0)=="not-blocked" and eval(7161,128,0)=="locked","original batch02")
-check(eval(109681,0,0)=="unknown","missing restored quest held")
+check(eval(109681,0,0)=="not-blocked","restored exact absent flag")
 check(eval(10445,0,0)=="unknown","blacklist held")
 local excluded=compound[1].excludeQuest
 compound[1].excludeQuest=7181;installCompound()
@@ -247,3 +247,38 @@ m("NQuestieProgressionCompoundAV").Rows=nil;installCompound()
 check(eval(8271,0,0)=="unknown" and eval(7161,128,0)=="locked","missing compound safe fallback")
 m("NQuestieProgressionCompoundAV").Rows=compound
 print("STAGE4_COMPOUND_ACTIVATION_PASS checks="..checks)
+
+-- The two restored rules use a narrower unknown-evidence policy.
+checks=0
+installCompound()
+local restored=m("NQuestieProgressionRestoredBloodKnight").Rows
+for _,id in ipairs({109681,109684}) do
+    check(eval(id,0,0)=="not-blocked","restored absent bit")
+    check(eval(id,2048,0)=="locked","restored received bit")
+    check(eval(id,262143-2048,3)=="not-blocked","other reward bits irrelevant")
+    check(installed.Evaluate(id,nil)=="locked","unknown new offer suppressed")
+    check(installed.Evaluate(id,{raw=0,effective=0,limit=0,age=360,enabled=true,rewardMask=0})=="locked","stale new offer suppressed")
+    check(installed.Evaluate(id,{raw=0,effective=0,limit=0,age=0,enabled=false,rewardMask=0})=="locked","disabled new offer suppressed")
+    check(installed.Evaluate(id,nil,true,false)=="protected","accepted retained")
+    check(installed.Evaluate(id,nil,false,true)=="protected","history retained")
+    check(eval(id,nil,0)=="locked","missing mask suppressed")
+    state=nil
+    check(available.IsProgressionOfferLocked(id),"actual offer guard")
+    player.currentQuestlog[id]=true
+    check(not available.IsProgressionOfferLocked(id),"actual accepted guard")
+    player.currentQuestlog[id]=nil
+    Questie.db.char.complete[id]=true
+    check(not available.IsProgressionOfferLocked(id,true),"actual history guard")
+    Questie.db.char.complete[id]=nil
+end
+check(installed.Evaluate(8320,nil)=="unknown" and installed.Evaluate(9681,nil)=="unknown","old unknown policy unchanged")
+check(eval(9681,2048,0)=="not-blocked" and eval(9684,0,0)=="locked","later variant unchanged")
+local reward=restored[1].rewardQuest
+restored[1].rewardQuest=66008;installCompound()
+check(eval(109681,0,0)=="locked" and eval(109684,0,0)=="locked","malformed restored pair fails closed")
+check(eval(8320,0,0)=="locked" and eval(8271,16,0)=="not-blocked","existing restrictions survive malformed restored pair")
+restored[1].rewardQuest=reward
+m("NQuestieProgressionRestoredBloodKnight").Rows=nil;installCompound()
+check(eval(109681,0,0)=="locked" and eval(109684,0,0)=="locked","missing restored pair fails closed")
+m("NQuestieProgressionRestoredBloodKnight").Rows=restored
+print("STAGE4_RESTORED_ACTIVATION_PASS checks="..checks)

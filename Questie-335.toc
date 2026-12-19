@@ -243,9 +243,10 @@ Modules\QuestieProfiler.lua
 # Main
 Questie.lua
 
-# Owner-approved isolated 30-quest pilot
+# Owner-approved isolated 32-quest pilot
 Modules\Libs\NQuestieProgressionEligibility.lua
 Modules\Libs\NQuestieProgressionRewardPilot.lua
 Modules\Libs\NQuestieProgressionRewardBatch02.lua
 Modules\Libs\NQuestieProgressionCompoundAV.lua
+Modules\Libs\NQuestieProgressionRestoredBloodKnight.lua
 Modules\Libs\NQuestieProgressionPilotActivation.lua

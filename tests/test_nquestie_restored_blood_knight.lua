@@ -55,3 +55,33 @@ end
 local f=assert(io.open("Questie-335.toc","r"));local toc=f:read("*a");f:close()
 check(not toc:find("NQuestieRestoredBloodKnightCandidate.lua",1,true),"inactive candidate")
 print("RESTORED_BLOOD_KNIGHT_PASS checks="..checks)
+
+local function activeRecords()
+    dofile("Compat/NQuestieCustomQuestLoader.lua")
+    return registry.questData()
+end
+local function activeFixture()
+    fixture()
+    db.questData[9685][13]={9684,63866}
+end
+activeFixture()
+q=activeRecords()
+check(q[109681] and q[109684] and q[9685][13][3]==109684,"active atomic pair and successor")
+check(q[109684][11]==24157 and q[109684][10][3][1][1]==24156,"active item fields")
+npcs=registry.npcData()
+check(has(npcs[17717][10],109681) and has(npcs[17718][10],109684),"active reverse indexes")
+check(not has(db.npcData[17717][10],109681),"active source unchanged before application")
+activeFixture();db.itemData[24157]=nil;q=activeRecords()
+check(not q[109681] and not q[109684] and not q[9685],"missing item suppresses whole pair")
+check(not registry.npcData()[17717] and not registry.npcData()[17718],"no partial reverse links")
+activeFixture();db.questData[9685][13]={9684,42};q=activeRecords()
+check(not q[109681] and not q[109684] and not q[9685],"unexpected predecessor suppresses pair")
+activeFixture();db.questData[109681]={};q=activeRecords()
+check(not q[109681] and not q[109684] and not q[9685],"existing quest protected")
+activeFixture();db.npcData[17718][10]={}
+for i=1,255 do db.npcData[17718][10][i]=500000+i end
+q=activeRecords()
+check(not q[109681] and not q[109684] and not q[9685],"full reverse index suppresses pair")
+activeFixture();db.questData[9678]=nil;q=activeRecords()
+check(not q[109681] and not q[109684] and not q[9685],"missing prerequisite suppresses pair")
+print("RESTORED_ACTIVE_LOADER_PASS")

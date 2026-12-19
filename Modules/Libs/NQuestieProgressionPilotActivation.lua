@@ -1,4 +1,4 @@
--- Owner-approved isolated 12 + 16 + 2 quest restrictions; server option default OFF.
+-- Owner-approved isolated 12 + 16 + 2 + 2 quest restrictions; server option default OFF.
 -- Loaded after all Questie modules; no settings or SavedVariables writes.
 if not QuestieCompat or not QuestieCompat.Is335 then return end
 local module=QuestieLoader:CreateModule("NQuestieProgressionPilotActivation")
@@ -63,5 +63,33 @@ if evaluator and #rows==28 then
     if valid and count==2 and not next(expected) then
         evaluator=new(rows) or evaluator
     end
+end
+-- Owner-approved conservative offer policy for restored-only IDs.
+-- Keep all previous unknown handling unchanged. Even if a damaged batch
+-- prevents the pair from being classified, do not advertise its new offers.
+if evaluator then
+    local previous=evaluator
+    local restored=QuestieLoader:ImportModule("NQuestieProgressionRestoredBloodKnight").Rows
+    local pair={}
+    if type(restored)=="table" and #restored==2 then
+        local expected={[109681]=true,[109684]=true}
+        for index,row in pairs(restored) do
+            if type(index)~="number" or index<1 or index>2 or index~=math.floor(index)
+                or type(row)~="table" or not expected[row.quest]
+                or row.kind~="not-rewarded" or row.rewardQuest~=66012 then
+                pair={};break
+            end
+            expected[row.quest]=nil;pair[#pair+1]=row
+        end
+    end
+    local restoredEvaluator=#pair==2 and new(pair) or nil
+    evaluator={Evaluate=function(id,state,accepted,completed)
+        if id~=109681 and id~=109684 then return previous.Evaluate(id,state,accepted,completed) end
+        if accepted or completed then return "protected","restored-history" end
+        if not restoredEvaluator then return "locked","restored-rules-unavailable" end
+        local result,reason=restoredEvaluator.Evaluate(id,state,false,false)
+        if result=="unknown" then return "locked","restored-evidence-unavailable" end
+        return result,reason
+    end}
 end
 if evaluator and refresh.Install(evaluator) then module.private.installed=true end

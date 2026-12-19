@@ -16,7 +16,7 @@ local MAX_LIST = 255    -- Questie u8 list length
 local allowedKeys = {
     name = true, requiredLevel = true, questLevel = true, zoneOrSort = true,
     requiredRaces = true, requiredClasses = true, questFlags = true,
-    specialFlags = true, preQuestSingle = true, preQuestGroup = true,
+    specialFlags = true, sourceItemId = true, preQuestSingle = true, preQuestGroup = true,
     exclusiveTo = true, parentQuest = true, nextQuestInChain = true,
     startedByNpcs = true, finishedByNpcs = true,
     startedByGameObjects = true, finishedByGameObjects = true,
@@ -141,6 +141,9 @@ local function parseQuest(id, q)
         (q.specialFlags ~= nil and q.specialFlags ~= 0 and q.specialFlags ~= 1) then
         return nil
     end
+    if q.sourceItemId~=nil and (not integerInRange(q.sourceItemId,1,MAX_ID)
+        or QuestieDB.questKeys.sourceItemId~=11
+        or not hasId(QuestieDB.itemData,q.sourceItemId)) then return nil end
     if q.noDirectObjectives ~= nil and q.noDirectObjectives ~= true then return nil end
     if q.parentQuest ~= nil and not integerInRange(q.parentQuest, 1, MAX_ID) then return nil end
     if q.nextQuestInChain ~= nil and not integerInRange(q.nextQuestInChain, 1, MAX_ID) then return nil end
@@ -323,6 +326,10 @@ local function sourceBatchClosed(batch, pending)
                 end
             end
         end
+        if type(q)=="table" and q.sourceItemId~=nil and pending.items[q.sourceItemId] then
+            touches=true
+            if entry then used.items[q.sourceItemId]=true end
+        end
         if touches and not entry then return false end
     end
     for _, item in ipairs(batch) do
@@ -368,6 +375,7 @@ local function batchDependentQuests()
         if all then
             if not isPublic2001(id, q) then excluded[id] = true end
         elseif type(q) == "table" then
+            if q.sourceItemId~=nil and declared.items[q.sourceItemId] then excluded[id]=true end
             for _, pair in ipairs(sourceRefFields) do
                 for _, ref in ipairs(denseIdList(q[pair[1]]) or {}) do
                     if declared[pair[2]][ref] then excluded[id] = true end
@@ -384,6 +392,23 @@ local function computeApproved(excluded)
         local entry = not (excluded and excluded[id]) and parseQuest(id, q) or nil
         if entry then approved[id] = entry end
     end
+
+    -- The approved restored variants are a single admission unit. Require the
+    -- exact pre-existing successor alternatives, never replace another chain.
+    local function pruneRestoredPair()
+        if not approved[109681] and not approved[109684] then return false end
+        local successor=QuestieDB.questData and QuestieDB.questData[9685]
+        local alt=successor and successor[QuestieDB.questKeys.preQuestSingle]
+        local count=0
+        if type(alt)=="table" then for _ in pairs(alt) do count=count+1 end end
+        if not approved[109681] or not approved[109684] or type(alt)~="table"
+            or count~=2 or alt[1]~=9684 or alt[2]~=63866 then
+            approved[109681],approved[109684]=nil,nil
+            return true
+        end
+        return false
+    end
+    pruneRestoredPair()
 
     -- Remove unresolved dependencies and all dependants until stable.
     local function exists(id)
@@ -490,6 +515,7 @@ local function computeApproved(excluded)
                 "startedByNpcs", "finishedByNpcs") then changed = true end
         if pruneOverfull("objectData", QuestieDB.objectKeys,
                 "startedByGameObjects", "finishedByGameObjects") then changed = true end
+        if pruneRestoredPair() then changed=true end
         for id, entry in pairs(approved) do
             if not resolved(entry) then approved[id] = nil; changed = true end
         end
@@ -582,6 +608,7 @@ QuestieCompat.RegisterCorrection("questData", function()
             fields[keys.finishedBy][2] = entry.finishedByGameObjects
         end
         if q.requiredClasses ~= nil then fields[keys.requiredClasses] = q.requiredClasses end
+        if q.sourceItemId ~= nil then fields[keys.sourceItemId] = q.sourceItemId end
         if q.specialFlags ~= nil then fields[keys.specialFlags] = q.specialFlags end
         for _, field in ipairs({"preQuestSingle", "preQuestGroup", "exclusiveTo"}) do
             if #entry[field] > 0 then fields[keys[field]] = entry[field] end
@@ -599,6 +626,9 @@ QuestieCompat.RegisterCorrection("questData", function()
             fields[keys.objectives] = objectives
         end
         updates[id] = fields
+    end
+    if updates[109681] and updates[109684] then
+        updates[9685]={[keys.preQuestSingle]={9684,63866,109684}}
     end
     return updates
 end)

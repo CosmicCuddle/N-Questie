@@ -2,7 +2,7 @@
 -- Public curated quest metadata only; never include a raw database dump here.
 -- Increase revision whenever a record or loader behaviour changes to rebuild the compiled DB.
 NQuestieCustomQuestData = {
-    revision = 11,
+    revision = 12,
     quests = {
         [2001] = {
             name = "Ravenclaw Cleanup",
@@ -43,6 +43,14 @@ NQuestieCustomQuestData = {
             startedByNpcs = {1209}, finishedByNpcs = {1209},
             itemObjectives = {160, 161, 162},
         },
+        -- Owner-approved restored pre-2.4 Blood Knight pair. Admitted atomically.
+        [109681] = {name="A Study in Power",requiredLevel=12,questLevel=-1,zoneOrSort=-141,
+            requiredRaces=512,requiredClasses=2,questFlags=136,specialFlags=0,
+            preQuestSingle={9678},startedByNpcs={17717},finishedByNpcs={17718},noDirectObjectives=true},
+        [109684] = {name="Claiming the Light",requiredLevel=12,questLevel=-1,zoneOrSort=-141,
+            requiredRaces=512,requiredClasses=2,questFlags=128,specialFlags=0,
+            preQuestSingle={109681},nextQuestInChain=9685,startedByNpcs={17718},
+            finishedByNpcs={17717},sourceItemId=24157,itemObjectives={24156}},
     },
     -- Gate10 (quests 1207-1209): source records these quests need that are
     -- absent from the inherited Questie database. Player-visible fields only.
