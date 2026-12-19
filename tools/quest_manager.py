@@ -645,6 +645,8 @@ def main():
             assert app.tree is not None and not app.busy and not app.records
             assert profiles.supported()
             assert ssl.create_default_context() is not None
+            from quest_manager_gui_smoke import exercise
+            exercise(app)
         finally:
             root.destroy()
         return 0

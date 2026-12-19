@@ -1,0 +1,75 @@
+"""Packaged Tk workflow checks with synthetic local files only."""
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
+from quest_manager_review import QUEST_FIELDS, ADDON_FIELDS
+from quest_manager_editor import original
+
+def fixture():
+    def insert(table, fields, data):
+        quote = chr(96)
+        values = ",".join(chr(39)+str(data.get(k, 0))+chr(39) if k.startswith("Log")
+                          else str(data.get(k, 0)) for k in fields)
+        columns = ",".join(quote+k+quote for k in fields)
+        return f"INSERT INTO {quote}{table}{quote} ({columns}) VALUES" + chr(10) + "(" + values + ");" + chr(10)
+    return (insert("quest_template", QUEST_FIELDS, {"ID": 2002, "LogTitle": "Synthetic quest",
+                  "LogDescription": "Fixture only", "MinLevel": 1, "QuestLevel": 1,
+                  "RequiredItemId1": 7, "RequiredItemCount1": 2})
+            + insert("quest_template_addon", ADDON_FIELDS, {"ID": 2002}))
+
+def await_review(app):
+    deadline = time.monotonic()+8
+    while app.busy and time.monotonic() < deadline:
+        app.root.update()
+        time.sleep(0.02)
+    assert not app.busy, "Synthetic review timed out"
+    app.root.update()
+
+def exercise(app):
+    with tempfile.TemporaryDirectory(prefix="nq-gui-fixture-") as directory:
+        folder = Path(directory)
+        source = folder / "fixture.sql"
+        source.write_text(fixture(), encoding="utf-8")
+        before = source.read_bytes()
+        app.path.set(str(source))
+        app.ids.set("2002, 66001")
+        app.run.invoke()
+        await_review(app)
+        assert len(app.records) == 2 and app.records[0]["status"] == "Review required"
+        assert app.records[1]["status"] == "Excluded"
+        app.tree.selection_set("0")
+        app.show()
+        assert str(app.edit.cget("state")) == "normal"
+        row = app.records[0]
+        # Exercise draft persistence through actual GUI buttons. Editing
+        # fields is programmatic; native dialog keyboard QA remains separate.
+        app.drafts.put(row, dict(original(row), LogTitle="Edited synthetic title"))
+        app.show()
+        saved = folder / "saved.nqdraft.json"
+        archive = folder / "backup.nqbackup.json"
+        recovered = folder / "recovered.nqdraft.json"
+        with patch("tkinter.messagebox.askyesno", return_value=True):
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(saved)):
+                app.save_drafts_button.invoke()
+            assert saved.is_file()
+            app.drafts.clear()
+            app.show()
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(saved)):
+                app.open_drafts_button.invoke()
+            assert app.drafts.get(row)["fields"]["LogTitle"] == "Edited synthetic title"
+            with (patch("tkinter.filedialog.askopenfilename", return_value=str(saved)),
+                  patch("tkinter.filedialog.asksaveasfilename", return_value=str(archive))):
+                app.backup_button.invoke()
+            assert archive.is_file()
+            with (patch("tkinter.filedialog.askopenfilename", return_value=str(archive)),
+                  patch("tkinter.filedialog.asksaveasfilename", return_value=str(recovered))):
+                app.restore_button.invoke()
+            assert recovered.read_bytes() == saved.read_bytes()
+            app.path.set(str(folder / "missing.sql"))
+            app.run.invoke()
+            await_review(app)
+            assert app.records[0] == row and len(app.drafts) == 1
+            assert app.drafts.get(row)["fields"]["LogTitle"] == "Edited synthetic title"
+        assert source.read_bytes() == before
+        assert app.tree.set("0", "status") == "Local draft"
