@@ -14,6 +14,7 @@ import quest_manager_draft_file as draft_file
 import quest_manager_generate as candidate_generator
 import quest_manager_backup as recovery
 import quest_manager_addon_backup as addon_backup
+import quest_manager_objective_review as objective_review
 
 
 class App:
@@ -72,6 +73,8 @@ class App:
         self.generate_button = ttk.Button(draft_buttons, text="Generate title candidate",
                                           command=self.generate_candidate, state="disabled")
         self.generate_button.pack(side="left", padx=8)
+        self.objective_review_button = ttk.Button(draft_buttons, text="Validate objectives", command=self.review_objectives, state="disabled")
+        self.objective_review_button.pack(side="left")
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -245,6 +248,7 @@ class App:
         self.save_drafts_button.configure(state="disabled")
         self.open_drafts_button.configure(state="disabled")
         self.generate_button.configure(state="disabled")
+        self.objective_review_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -350,6 +354,34 @@ class App:
             self.tree.set(str(index), "status", "Local draft" if candidate else row["status"])
         self.show()
         self.status.set(f"{len(restored)} local drafts reopened. Source evidence matches; generation is not approved.")
+
+    def review_objectives(self):
+        if self.busy or not len(self.drafts):
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Choose effective 335 M0 validation log",
+                    filetypes=[("Validation logs", "*.log *.txt"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            report = objective_review.review(self.records, self.drafts, path)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Read-only objective compatibility report")
+        dialog.geometry("850x650")
+        ttk.Label(dialog, text="Review only: quantities, live ordering and progression are unverified.", wraplength=780).pack(padx=12, pady=8)
+        area = ttk.Frame(dialog)
+        area.pack(fill="both", expand=True, padx=12, pady=8)
+        box = tk.Text(area, wrap="word", font=("Segoe UI", 12))
+        scroll = ttk.Scrollbar(area, command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        box.pack(fill="both", expand=True)
+        box.insert("1.0", json.dumps(report, indent=2, ensure_ascii=False))
+        box.configure(state="disabled")
+        ttk.Button(dialog, text="Close", command=dialog.destroy).pack(pady=8)
+        self.status.set("Objective comparison complete; no generation approval or data changes.")
 
     def generate_candidate(self):
         if self.busy or not len(self.drafts):
@@ -583,6 +615,7 @@ class App:
         self.save_drafts_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.open_drafts_button.configure(state="normal" if self.records and not self.busy else "disabled")
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
+        self.objective_review_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
