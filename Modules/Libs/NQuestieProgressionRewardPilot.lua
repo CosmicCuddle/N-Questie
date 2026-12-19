@@ -1,5 +1,5 @@
--- Twelve source/selected-DB reconciled condition definitions, not activation approval.
--- Not loaded by the TOC. No private export contents or player records.
+-- Twelve source/selected-DB reconciled condition definitions, approved for isolated activation.
+-- Fresh development 335 only. No private export contents or player records.
 local base="https://github.com/CosmicCuddle/mod-individual-progression/blob/3246f8e078888eddea06bdb0c246b26cb436ca23/data/sql/world/base/"
 local rows={}
 for _,group in ipairs({
@@ -11,4 +11,5 @@ for _,group in ipairs({
         rows[#rows+1]={quest=quest,kind="rewarded",rewardQuest=group[2],reviewed=true,source=base..group[3]}
     end
 end
+if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionRewardPilot").Rows=rows end
 return rows

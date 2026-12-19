@@ -48,10 +48,14 @@ function AvailableQuests.SetProgressionOfferPredicate(predicate)
     return true
 end
 
-function AvailableQuests.IsProgressionOfferLocked(questId)
+function AvailableQuests.IsProgressionOfferLocked(questId, preserveHistory)
     if not progressionPredicate then return false end
     if QuestiePlayer.currentQuestlog and QuestiePlayer.currentQuestlog[questId] then return false end
-    if Questie.db and Questie.db.char and Questie.db.char.complete and Questie.db.char.complete[questId] then return false end
+    if Questie.db and Questie.db.char and Questie.db.char.complete and Questie.db.char.complete[questId] then
+        -- Completed repeatable records stay browseable, but a new offer
+        -- must not bypass a verified lock because it was rewarded before.
+        if preserveHistory or not QuestieDB.IsRepeatable(questId) then return false end
+    end
     return progressionPredicate(questId) == "locked"
 end
 

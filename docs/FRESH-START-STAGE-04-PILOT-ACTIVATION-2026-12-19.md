@@ -1,0 +1,10 @@
+# Owner-approved twelve-quest pilot and native acceptance
+
+Approved 19 December 2026 for isolated activation, full isolated compilation and controlled native integration testing. No stable merge/release/production installation. Development 335 TOC loads exactly the twelve source/selected DB verified rules after main modules; activation refuses changed or expanded catalogue and requires Q2 evidence/refresh service. Server adapter remains default OFF; missing, disabled, legacy, expired or unknown evidence leaves ordinary Questie filters unchanged. Preserve exact direct search, all existing gates, accepted objectives and completed history; a new repeatable offer still checks the reward requirement even if its historical record exists. No other quest IDs, blacklist, database, settings, VoiceOver or player data changed.
+
+Native acceptance (isolated realm, separate DBs and client SavedVariables backup; never use production):
+- Full linked worldserver Core+IP; verify exact refs and server option default OFF. Start only in a disposable environment with independent auth/character/world databases, data files and test characters.
+- Confirm ordinary/GM addon self-whisper Q2/R2 and H, no visible chat, invalid/legacy response cannot establish exact evidence; verify default-off fallback and reload/map transfer.
+- Test each reward group independently, including same-stage gaps/revocation, map/minimap, NPC start tooltips, broad/exact search and zone lists. Preserve 8349 prerequisite, 9415/9416 faction, reputation, repeatable preference and unrelated quests.
+- Accepted objectives, turn-in, completed history, repeatable re-offers and VoiceOver remain intact. Confirm search/tree selection and queued pins, no Lua errors, refresh after combat/loading/reset, no excess scans.
+- Roll back by disabling isolated adapter and reverting only the isolated client candidate; do not alter existing player records. Restore disposable settings backup only if needed. Record actual observed results; synthetic tests are not native acceptance.

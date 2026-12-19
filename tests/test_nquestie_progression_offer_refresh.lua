@@ -99,3 +99,59 @@ check(available.SetProgressionOfferPredicate(nil) and not available.IsProgressio
 QuestieCompat.Is335=false
 check(not available.SetProgressionOfferPredicate(function() return "locked" end),"other client cannot enable")
 print("STAGE4_OFFER_REFRESH_PASS checks="..checks)
+-- Exercise actual pilot activation with synthetic UI.
+checks=0
+local state,listener=nil,nil
+local timers={}
+local service=m("NQuestieProgression")
+service.GetState=function() return state end
+service.RegisterListener=function(fn) listener=fn;return true end
+m("QuestieJourney").RefreshProgressionSuggestions=function() return true end
+QuestieCompat.C_Timer.After=function(delay,fn) timers[#timers+1]={delay,fn} end
+InCombatLockdown=function() return false end
+local function loadModule(name) assert(loadfile("Modules/Libs/"..name..".lua"))() end
+local toc=assert(io.open("Questie-335.toc")):read("*a")
+local order=toc:find("Questie.lua\n",1,true)
+for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionPilotActivation"}) do
+    local pos=toc:find("Modules\\Libs\\"..name..".lua",1,true)
+    check(pos and order and pos>order,"activation TOC ordering");order=pos
+end
+loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRefresh")
+loadModule("NQuestieProgressionPilotActivation")
+check(not listener and #timers==0,"non-335 inert")
+QuestieCompat.Is335=true
+local catalogue=m("NQuestieProgressionRewardPilot")
+local correct=catalogue.Rows[1].rewardQuest
+catalogue.Rows[1].rewardQuest=66001
+loadModule("NQuestieProgressionPilotActivation")
+check(not listener,"unexpected rule refused")
+catalogue.Rows[1].rewardQuest=correct
+loadModule("NQuestieProgressionPilotActivation")
+check(listener and #timers==1,"real activation installs one refresh owner")
+loadModule("NQuestieProgressionPilotActivation")
+check(#timers==1,"duplicate activation inert")
+check(not available.IsProgressionOfferLocked(8320),"unknown fallback")
+state={raw=6,effective=6,limit=0,enabled=true,age=0,character="Test",realm="Realm",rewardMask=0}
+listener(state,"verified")
+for _,row in ipairs(catalogue.Rows) do check(available.IsProgressionOfferLocked(row.quest),"exact missing flag") end
+check(not available.IsProgressionOfferLocked(1207),"unrelated quest unchanged")
+state.rewardMask=36
+listener(state,"verified")
+for _,row in ipairs(catalogue.Rows) do check(available.IsProgressionOfferLocked(row.quest)==(row.rewardQuest==66005),"independent reward groups") end
+state.rewardMask=0
+player.currentQuestlog[9221]=true
+check(not available.IsProgressionOfferLocked(9221),"accepted repeatable protected")
+player.currentQuestlog[9221]=nil
+Questie.db.char.complete[9221]=true
+db.IsRepeatable=function(id) return id>=9221 and id<=9228 end
+check(available.IsProgressionOfferLocked(9221),"completed repeatable reoffer gated")
+check(not available.IsProgressionOfferLocked(9221,true),"completed repeatable history retained")
+Questie.db.char.complete[8320]=true
+check(not available.IsProgressionOfferLocked(8320),"completed nonrepeatable protected")
+state.enabled=false
+check(not available.IsProgressionOfferLocked(9415),"disabled IP fallback")
+state.enabled=true;state.age=360
+check(not available.IsProgressionOfferLocked(9415),"expired fallback")
+state=nil
+check(not available.IsProgressionOfferLocked(9415),"unknown fallback")
+print("STAGE4_PILOT_ACTIVATION_PASS checks="..checks)

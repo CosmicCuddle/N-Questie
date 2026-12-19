@@ -1,4 +1,4 @@
--- Display-only eligibility evaluator. Deliberately not loaded by TOC yet.
+-- Display-only eligibility evaluator for the approved development pilot.
 -- An explicit reviewed record is required; no zone/level/title inference.
 -- "not-blocked" means this IP predicate passed, not server CanTakeQuest.
 local function stage(v)
@@ -64,4 +64,5 @@ local function new(rows)
     end
     return evaluator
 end
+if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionEligibilityFactory").New=new end
 return new

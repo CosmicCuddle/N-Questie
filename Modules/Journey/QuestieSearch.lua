@@ -176,7 +176,7 @@ function QuestieSearch:GetDisplayResults(resultType)
     local exactId = last.queryType=="int" and tonumber(query) or nil
     local display={}
     for id,value in pairs(raw) do
-        local keep = not AvailableQuests.IsProgressionOfferLocked(id) or id==exactId
+        local keep = not AvailableQuests.IsProgressionOfferLocked(id,true) or id==exactId
         if not keep and last.queryType=="chars" then
             local name=QuestieDB.QueryQuestSingle(id,"name")
             keep=type(name)=="string" and name:lower()==query:lower()

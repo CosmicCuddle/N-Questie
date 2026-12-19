@@ -102,7 +102,7 @@ jobs:
         run: |
           luac5.1 -p Modules/Libs/NQuestieProgressionEligibility.lua
           lua5.1 tests/test_nquestie_progression_eligibility.lua
-          ! grep -Fq 'NQuestieProgressionEligibility.lua' Questie-335.toc
+          grep -Fq 'NQuestieProgressionEligibility.lua' Questie-335.toc
       - name: Test dormant progression offer rendering and targeted refresh
         run: lua5.1 tests/test_nquestie_progression_offer_refresh.lua
       - name: Test dormant progression-aware search and zone suggestions
@@ -111,10 +111,11 @@ jobs:
         run: |
           luac5.1 -p Modules/Libs/NQuestieProgressionRefresh.lua
           lua5.1 tests/test_nquestie_progression_refresh_bridge.lua
-      - name: Test exact rewarded quest evidence and dormant twelve-quest pilot
+      - name: Test exact rewarded quest evidence and approved twelve-quest pilot
         run: |
           lua5.1 tests/test_nquestie_progression_reward_pilot.lua
-          ! grep -Fq 'NQuestieProgressionRewardPilot.lua' Questie-335.toc
+          grep -Fq 'NQuestieProgressionRewardPilot.lua' Questie-335.toc
+          grep -Fq 'NQuestieProgressionPilotActivation.lua' Questie-335.toc
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)
