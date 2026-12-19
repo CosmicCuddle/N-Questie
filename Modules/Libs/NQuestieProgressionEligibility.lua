@@ -15,7 +15,7 @@ end
 local function validRule(r)
     return type(r)=="table" and r.reviewed==true and type(r.source)=="string" and #r.source>0
         and (((r.kind=="passed" or r.kind=="before") and stage(r.stage) and r.stage>0)
-            or (r.kind=="rewarded" and id(r.rewardQuest) and r.rewardQuest>=66001 and r.rewardQuest<=66018))
+            or ((r.kind=="rewarded" or r.kind=="not-rewarded") and id(r.rewardQuest) and r.rewardQuest>=66001 and r.rewardQuest<=66018))
 end
 local function new(rows)
     -- Validate the entire batch before use; duplicate IDs or ambiguous data
@@ -44,13 +44,16 @@ local function new(rows)
         -- Pinned IP hasPassedProgression uses enabled, configured limit
         -- and effective stage. isBeforeProgression uses effective only.
         -- Disabled IP is intentionally unknown for display, not a new gate.
-        if r.kind=="rewarded" then
+        if r.kind=="rewarded" or r.kind=="not-rewarded" then
             local mask=state.rewardMask
             if type(mask)~="number" or mask<0 or mask>262143 or mask~=math.floor(mask) then
                 return "unknown","reward-evidence-unavailable"
             end
-            if math.floor(mask/2^(r.rewardQuest-66001))%2==0 then
+            local rewarded=math.floor(mask/2^(r.rewardQuest-66001))%2==1
+            if r.kind=="rewarded" and not rewarded then
                 return "locked","required-reward-missing"
+            elseif r.kind=="not-rewarded" and rewarded then
+                return "locked","excluded-reward-present"
             end
             return "not-blocked","reward-predicate-passed"
         end
