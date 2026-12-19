@@ -119,7 +119,7 @@ local function sourcesUntouched(r)
 end
 
 -- 1. Data shape
-check("data revision bumped to 11", baseData.revision == 11)
+check("data revision bumped to 12", baseData.revision == 12)
 local allowed = {
     npcs = {name=1, minLevel=1, maxLevel=1, rank=1, factionID=1, npcFlags=1, zoneID=1, spawns=1},
     objects = {name=1, zoneID=1, spawns=1},
@@ -141,7 +141,7 @@ for _, kind in ipairs({"npcs", "objects"}) do
     end
 end
 check("all spawns zone-keyed under zone 17", zoneKeyed)
-check("exactly 4 records in quests table (2001 + 1207-1209)", count(baseData.quests) == 4)
+check("exactly 6 approved records (2001 + 1207-1209 + restored pair)", count(baseData.quests) == 6 and baseData.quests[2001] and baseData.quests[1207] and baseData.quests[1208] and baseData.quests[1209] and baseData.quests[109681] and baseData.quests[109684])
 
 -- 2. Every correction-group order
 local orders = {
