@@ -11,6 +11,7 @@ from quest_manager_coordinates import attach as attach_map_evidence
 import quest_manager_profiles as profiles
 from quest_manager_editor import Drafts, original, draft, SLOTS
 import quest_manager_draft_file as draft_file
+import quest_manager_generate as candidate_generator
 
 
 class App:
@@ -66,6 +67,9 @@ class App:
         self.open_drafts_button = ttk.Button(draft_buttons, text="Open saved drafts",
                                              command=self.open_drafts, state="disabled")
         self.open_drafts_button.pack(side="left", padx=8)
+        self.generate_button = ttk.Button(draft_buttons, text="Generate title candidate",
+                                          command=self.generate_candidate, state="disabled")
+        self.generate_button.pack(side="left", padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
         panes = ttk.Panedwindow(panel, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -221,6 +225,7 @@ class App:
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
         self.open_drafts_button.configure(state="disabled")
+        self.generate_button.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
@@ -258,7 +263,7 @@ class App:
                 for index, row in enumerate(value):
                     self.tree.insert("", "end", iid=str(index),
                                      values=(row["id"], row.get("name", "—"), row["status"]))
-                status = f"{len(value)} selected records reviewed. Generation is not available in this slice."
+                status = f"{len(value)} selected records reviewed. Title-only review candidates available after editing."
                 if pending is not None and profiles.verified_review(value):
                     try:
                         profiles.save(pending)
@@ -318,6 +323,30 @@ class App:
             self.tree.set(str(index), "status", "Local draft" if candidate else row["status"])
         self.show()
         self.status.set(f"{len(restored)} local drafts reopened. Source evidence matches; generation is not approved.")
+
+    def generate_candidate(self):
+        if self.busy or not len(self.drafts):
+            return
+        try:
+            candidate_generator.generate(self.records, self.drafts)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        if not messagebox.askyesno("Generate review-only Lua candidate?",
+                "Title-only candidate, not an installable addon. Keep locally for review; do not add it to a TOC.",
+                parent=self.root):
+            return
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension=candidate_generator.SUFFIX,
+                   filetypes=[("N-Questie review candidate", "*.nqcandidate.lua")],
+                   initialfile="quest-titles.nqcandidate.lua")
+        if not path:
+            return
+        try:
+            candidate_generator.save(path, self.records, self.drafts)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        self.status.set("Review-only Lua candidate saved. No registration, installation or generation approval.")
 
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
@@ -423,6 +452,7 @@ class App:
         self.edit.configure(state="normal" if editable and not self.busy else "disabled")
         self.save_drafts_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.open_drafts_button.configure(state="normal" if self.records and not self.busy else "disabled")
+        self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         if selected:
             self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
         self.details.configure(state="normal")
