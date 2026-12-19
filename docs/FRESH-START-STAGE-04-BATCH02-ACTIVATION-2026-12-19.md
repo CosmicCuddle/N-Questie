@@ -1,0 +1,3 @@
+# Owner-approved isolated batch 02 activation
+
+Approved 19 December 2026. Exact 12 original +16 batch02 rules registered through one refresh owner, 335 development TOC only. Signed allowlist checks exact reward and polarity, validates counts, and rejects partial/altered batch02; if malformed or missing, valid original 12 remain installed. Unknown/disabled/expired data keeps normal filters. No protocol, server config, quest database, static blacklist, SavedVariables, history or gameplay changes. Held 23 IDs remain excluded: 19 static hidden, 2 missing restored data, 2 compound AV gates. Native UI/realm acceptance and broader catalogue remain outstanding. Roll back isolated client to 06d0bae or 7544dd8; no production installation, release or stable merge.

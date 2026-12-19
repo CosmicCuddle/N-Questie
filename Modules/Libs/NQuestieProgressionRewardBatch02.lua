@@ -1,5 +1,5 @@
--- Source-backed, selected DB reconciled development proposal only.
--- Not loaded by any TOC. No changes to existing twelve-quest activation.
+-- Source-backed, selected DB reconciled, owner-approved isolated batch 02.
+-- Loaded by development 335 TOC only; preserve original twelve-quest pilot.
 -- Excludes static hidden, absent and compound gates.
 local base="https://github.com/CosmicCuddle/mod-individual-progression/blob/3246f8e078888eddea06bdb0c246b26cb436ca23/"
 local rows={}
@@ -15,4 +15,5 @@ for _,group in ipairs({
         rows[#rows+1]={quest=quest,kind=group[2],rewardQuest=group[3],reviewed=true,source=base..group[4]}
     end
 end
+if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionRewardBatch02").Rows=rows end
 return rows

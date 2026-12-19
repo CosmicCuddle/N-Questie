@@ -112,11 +112,11 @@ InCombatLockdown=function() return false end
 local function loadModule(name) assert(loadfile("Modules/Libs/"..name..".lua"))() end
 local toc=assert(io.open("Questie-335.toc")):read("*a")
 local order=toc:find("Questie.lua\n",1,true)
-for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionPilotActivation"}) do
+for _,name in ipairs({"NQuestieProgressionEligibility","NQuestieProgressionRewardPilot","NQuestieProgressionRewardBatch02","NQuestieProgressionPilotActivation"}) do
     local pos=toc:find("Modules\\Libs\\"..name..".lua",1,true)
     check(pos and order and pos>order,"activation TOC ordering");order=pos
 end
-loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRefresh")
+loadModule("NQuestieProgressionEligibility");loadModule("NQuestieProgressionRewardPilot");loadModule("NQuestieProgressionRewardBatch02");loadModule("NQuestieProgressionRefresh")
 loadModule("NQuestieProgressionPilotActivation")
 check(not listener and #timers==0,"non-335 inert")
 QuestieCompat.Is335=true
@@ -155,3 +155,56 @@ check(not available.IsProgressionOfferLocked(9415),"expired fallback")
 state=nil
 check(not available.IsProgressionOfferLocked(9415),"unknown fallback")
 print("STAGE4_PILOT_ACTIVATION_PASS checks="..checks)
+checks=0
+local batch=m("NQuestieProgressionRewardBatch02").Rows
+local function snapshot(mask)
+    state={raw=18,effective=1,limit=1,enabled=true,age=0,character="Test",realm="Realm",rewardMask=mask}
+    listener(state,"verified")
+end
+for _,row in ipairs(batch) do
+    snapshot(0)
+    check(available.IsProgressionOfferLocked(row.quest)==(row.kind=="rewarded"),"active zero mask")
+    snapshot(2^(row.rewardQuest-66001))
+    check(available.IsProgressionOfferLocked(row.quest)==(row.kind=="not-rewarded"),"active exact reward")
+    snapshot(262143-2^(row.rewardQuest-66001))
+    check(available.IsProgressionOfferLocked(row.quest)==(row.kind=="rewarded"),"unrelated bits")
+    snapshot(row.kind=="rewarded" and 0 or 262143)
+    player.currentQuestlog[row.quest]=true
+    check(not available.IsProgressionOfferLocked(row.quest),"accepted protected")
+    player.currentQuestlog[row.quest]=nil
+    Questie.db.char.complete[row.quest]=true
+    check(not available.IsProgressionOfferLocked(row.quest,true),"history protected")
+    Questie.db.char.complete[row.quest]=nil
+end
+for _,id in ipairs({8271,8272,10445,9260,9261,9262,9263,9264,9265,7401,7402,
+    7421,7422,7423,7424,7425,7426,7427,7428,7381,7382,109681,109684,1207,2001}) do
+    snapshot(262143);check(not available.IsProgressionOfferLocked(id),"held or unrelated")
+    snapshot(0);check(not available.IsProgressionOfferLocked(id),"held or unrelated")
+end
+snapshot(0);state.enabled=false
+check(not available.IsProgressionOfferLocked(11451),"disabled fallback")
+snapshot(262143);state.age=360
+check(not available.IsProgressionOfferLocked(7161),"expired fallback")
+state=nil
+check(not available.IsProgressionOfferLocked(11451),"unknown fallback")
+-- Reuse actual activation module with a capture stub to test safe fallback,
+-- not another real refresh owner in the running fixture.
+local activation=m("NQuestieProgressionPilotActivation")
+local refresh=m("NQuestieProgressionRefresh")
+local installed
+refresh.Install=function(evaluator) installed=evaluator;return true end
+local function retry()
+    activation.private.installed=nil
+    installed=nil
+    loadModule("NQuestieProgressionPilotActivation")
+    check(installed~=nil,"original pilot survives malformed second batch")
+    check(installed.Evaluate(8320,{raw=0,effective=0,limit=0,age=0,enabled=true,rewardMask=0})=="locked","pilot survives")
+    check(installed.Evaluate(11451,{raw=0,effective=0,limit=0,age=0,enabled=true,rewardMask=0})=="unknown","no partial batch")
+end
+local saved=batch[1].kind
+batch[1].kind="not-rewarded";retry();batch[1].kind=saved
+local source=batch[1].source
+batch[1].source="";retry();batch[1].source=source
+m("NQuestieProgressionRewardBatch02").Rows=nil;retry()
+m("NQuestieProgressionRewardBatch02").Rows=batch
+print("STAGE4_BATCH02_ACTIVATION_PASS checks="..checks)

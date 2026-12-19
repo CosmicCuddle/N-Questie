@@ -47,5 +47,5 @@ for _,reward in ipairs({66000,66019,7202,1.5,"66008"}) do
 end
 local f=assert(io.open("Questie-335.toc","r"))
 local toc=f:read("*a");f:close()
-check(not toc:find("NQuestieProgressionRewardBatch02.lua",1,true),"batch not loaded")
+check(toc:find("NQuestieProgressionRewardBatch02.lua",1,true),"approved batch loaded")
 print("STAGE4_REWARD_BATCH02_PASS checks="..n)

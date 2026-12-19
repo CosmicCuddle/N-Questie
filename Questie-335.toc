@@ -242,7 +242,8 @@ Modules\QuestieProfiler.lua
 # Main
 Questie.lua
 
-# Owner-approved isolated twelve-quest pilot
+# Owner-approved isolated 28-quest pilot
 Modules\Libs\NQuestieProgressionEligibility.lua
 Modules\Libs\NQuestieProgressionRewardPilot.lua
+Modules\Libs\NQuestieProgressionRewardBatch02.lua
 Modules\Libs\NQuestieProgressionPilotActivation.lua
