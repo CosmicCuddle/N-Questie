@@ -88,6 +88,42 @@ local C_Timer = QuestieCompat.C_Timer
 
 local coYield = coroutine.yield
 
+-- N-Questie 3.3.5a compiled-cache structural preflight. This is not a
+-- content checksum: equal-length changes inside records are not detected.
+-- The pointer codec is a two-byte count followed by six bytes per row
+-- (24-bit id, 24-bit 1-based offset). See DBCompiler:EncodePointerMap.
+local function inspectCompiledCache(cache, expected)
+    local sizes = {}
+    for _, key in ipairs({"npc", "obj", "quest", "item"}) do
+        local bin, ptrs = cache[key.."Bin"], cache[key.."Ptrs"]
+        if type(bin) ~= "string" or #bin == 0 or type(ptrs) ~= "string" or #ptrs < 2 then
+            return false, key.." missing cache data"
+        end
+        if expected and (expected[key.."Bin"] ~= #bin or expected[key.."Ptrs"] ~= #ptrs) then
+            return false, key.." cache length changed"
+        end
+        local hi, lo = string.byte(ptrs, 1, 2)
+        local count = hi*256 + lo
+        if count == 0 or #ptrs ~= 2 + count*6 then
+            return false, key.." invalid pointer count or length"
+        end
+        local ids, offsets, hasStart = {}, {}, false
+        for i = 0, count-1 do
+            local a,b,c,d,e,f = string.byte(ptrs, 3+i*6, 8+i*6)
+            local id, offset = a*65536+b*256+c, d*65536+e*256+f
+            if offset < 1 or offset > #bin or ids[id] or offsets[offset] then
+                return false, key.." invalid or duplicate pointer"
+            end
+            ids[id], offsets[offset] = true, true
+            if offset == 1 then hasStart = true end
+            if i % 768 == 767 then coYield() end
+        end
+        if not hasStart then return false, key.." missing first record" end
+        sizes[key.."Bin"], sizes[key.."Ptrs"] = #bin, #ptrs
+    end
+    return true, sizes
+end
+
 local function loadFullDatabase()
     print("\124cFF4DDBFF [1/9] " .. l10n("Loading database") .. "...")
 
@@ -208,10 +244,37 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
     local nQuestieData = rawget(_G, "NQuestieCustomQuestData")
     local nQuestieRevision = (type(nQuestieData) == "table" and nQuestieData.revision) or 0
     -- Check if the DB needs to be recompiled
-    if (not dbIsCompiled) or (QuestieLib:GetAddonVersionString() ~= dbCompiledOnVersion) or (l10n:GetUILocale() ~= dbCompiledLang) or (Questie.db.global.dbCompiledExpansion ~= WOW_PROJECT_ID) or (Questie.db.global.nQuestieDataRevision ~= nQuestieRevision) then
+    local needsCompile = (not dbIsCompiled) or (QuestieLib:GetAddonVersionString() ~= dbCompiledOnVersion) or (l10n:GetUILocale() ~= dbCompiledLang) or (Questie.db.global.dbCompiledExpansion ~= WOW_PROJECT_ID) or (Questie.db.global.nQuestieDataRevision ~= nQuestieRevision)
+    local checkCache = QuestieCompat.Is335 and not Questie.IsSoD
+    local cache = Questie.db.global
+    if checkCache and not needsCompile then
+        local sizes = cache.nQuestieCacheSizes
+        if type(sizes) ~= "table" then
+            needsCompile = true -- one-time migration from older cache format
+        else
+            local valid, reason = inspectCompiledCache(cache, sizes)
+            if not valid then
+                print("N-Questie: Compiled cache needs rebuilding ("..reason..").")
+                needsCompile = true
+            end
+        end
+    end
+    if needsCompile then
+        if checkCache then
+            cache.dbIsCompiled = false
+            cache.nQuestieCacheSizes = nil
+        end
         print("\124cFFAAEEFF" .. l10n("Questie DB has updated!") .. "\124r\124cFFFF6F22 " .. l10n("Data is being processed, this may take a few moments and cause some lag..."))
         loadFullDatabase()
         QuestieDBCompiler:Compile()
+        if checkCache then
+            local valid, sizes = inspectCompiledCache(cache)
+            if not cache.dbIsCompiled or not valid then
+                cache.dbIsCompiled = false
+                error("N-Questie: Compiled cache rebuild did not produce valid structure: "..tostring(sizes))
+            end
+            cache.nQuestieCacheSizes = sizes
+        end
         Questie.db.global.nQuestieDataRevision = nQuestieRevision
         dbCompiled = true
     else
