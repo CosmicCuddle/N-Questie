@@ -31,6 +31,7 @@ ignore = {
 }
 globals = {
     -- Known WoW 3.3.5a/addon UI globals absent from static lint discovery
+    "SendAddonMessage", -- Legacy 3.3.5a addon transport; bootstrap validates API presence
     "WorldMapFrameTitle",
     "QuestLogScrollFrameScrollBar",
     "----> GlobalAPI",
