@@ -1,4 +1,4 @@
--- Stage 4 isolated state machine. Not loaded by the addon TOC yet.
+-- Stage 4 isolated state machine. Factory is registered by the development 335 TOC.
 -- No chat, timers, SavedVariables, gameplay mutation, or wire protocol here.
 -- The future single shared transport/event owner supplies monotonic time,
 -- a fresh session token, and validated server-origin response/hint envelopes.
@@ -106,4 +106,5 @@ local function new(clock,send)
     end
     return service
 end
+if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionServiceFactory").New=new end
 return new

@@ -94,7 +94,10 @@ jobs:
         run: |
           luac5.1 -p Modules/Libs/NQuestieProgressionEvents.lua
           lua5.1 tests/test_nquestie_progression_events.lua
-          ! grep -Fq 'NQuestieProgressionEvents.lua' Questie-335.toc
+      - name: Test actual 335 TOC progression runtime bootstrap
+        run: |
+          luac5.1 -p Modules/Libs/NQuestieProgressionBootstrap.lua
+          lua5.1 tests/test_nquestie_progression_bootstrap.lua
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)

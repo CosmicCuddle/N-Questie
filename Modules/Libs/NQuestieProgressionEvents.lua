@@ -1,4 +1,4 @@
--- Isolated legacy client event owner. Not in the TOC.
+-- Isolated legacy client event owner. Factory is registered by the development 335 TOC.
 -- Caller supplies a single owner table and actual legacy APIs only after native review.
 -- No settings, chat commands, quest filters or Companion dependencies.
 local function install(owner,api,newService,Wire)
@@ -97,4 +97,5 @@ local function install(owner,api,newService,Wire)
     owner.progressionEvents=public
     return public
 end
+if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionEventsFactory").Install=install end
 return install

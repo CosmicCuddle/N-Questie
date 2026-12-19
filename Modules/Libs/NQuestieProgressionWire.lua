@@ -1,4 +1,4 @@
--- Isolated codec for approved NQIP1 IP-module adapter; not in TOC yet.
+-- Isolated codec for approved NQIP1 IP-module adapter; registered by the development 335 TOC.
 -- No WoW API calls. Transport driver must bind realm/character/session at
 -- world ready and invalidate on change. Exact self sender is a necessary
 -- check, not cryptographic authentication of a locally modified client.
@@ -39,4 +39,5 @@ function Wire.Decode(prefix,body,distribution,sender,binding,character,realm)
     return {version=1,session=t,request=id,character=character,realm=realm,
         raw=raw,effective=effective,limit=limit,enabled=enabled=="1"}
 end
+if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionWireFactory").Codec=Wire end
 return Wire

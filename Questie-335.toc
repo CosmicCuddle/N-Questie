@@ -112,6 +112,11 @@ Localization\lookups\Wotlk\lookupQuests\lookupQuests.xml
 
 # Libs
 Modules\Libs\QuestieLib.lua
+# Naxxramas silent IP verification (development candidate)
+Modules\Libs\NQuestieProgressionService.lua
+Modules\Libs\NQuestieProgressionWire.lua
+Modules\Libs\NQuestieProgressionEvents.lua
+Modules\Libs\NQuestieProgressionBootstrap.lua
 Modules\Libs\QuestieSerializer.lua
 Modules\Libs\QuestieCombatQueue.lua
 Modules\Libs\RamerDouglasPeucker.lua
