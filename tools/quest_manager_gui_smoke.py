@@ -73,3 +73,36 @@ def exercise(app):
             assert app.drafts.get(row)["fields"]["LogTitle"] == "Edited synthetic title"
         assert source.read_bytes() == before
         assert app.tree.set("0", "status") == "Local draft"
+        # Exercise master revision controls, including exact-parent editing.
+        first = folder / "master-one.nqmaster.json"
+        second = folder / "master-two.nqmaster.json"
+        with (patch("tkinter.messagebox.askyesno", return_value=True),
+              patch("tkinter.messagebox.askyesnocancel", return_value=False),
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(first))):
+            app.master_save_button.invoke()
+            await_review(app)
+        assert first.is_file()
+        first_bytes = first.read_bytes()
+        app.ids.set("2002")
+        with (patch("tkinter.messagebox.askyesno", return_value=True),
+              patch("tkinter.filedialog.askopenfilename", return_value=str(first))):
+            app.master_open_button.invoke()
+            await_review(app)
+        assert len(app.records) == 1 and app.master_parent
+        row = app.records[0]
+        assert app.drafts.get(row)["fields"]["LogTitle"] == "Edited synthetic title"
+        app.drafts.put(row, dict(original(row), LogTitle="Revised master title"))
+        app.show()
+        with (patch("tkinter.messagebox.askyesno", return_value=True),
+              patch("tkinter.messagebox.askyesnocancel", return_value=True),
+              patch("tkinter.filedialog.askopenfilename", return_value=str(first)),
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(second))):
+            app.master_save_button.invoke()
+            await_review(app)
+        from quest_manager_master import load
+        doc, _ = load(second)
+        assert doc["revision"] == 2
+        assert doc["records"][0]["proposedOverrides"]["LogTitle"]["after"] == "Revised master title"
+        assert not doc["records"][0]["approvedOverrides"]
+        assert first.read_bytes() == first_bytes
+        assert (folder / (second.name + ".previous.nqmaster.json")).read_bytes() == first_bytes
