@@ -1196,6 +1196,51 @@ local function run()
         local QuestieDBCompiler = QuestieLoader:ImportModule("DBCompiler")
         t0 = os.clock()
         QuestieDBCompiler:Compile(function() end)
+        -- Exercise the exact 3.3.5a startup guard against all compiled public
+        -- tables, not a second implementation or only small synthetic rows.
+        local inspect = QuestieLoader:ImportModule("QuestieInit").private.InspectCompiledCache
+        local cache = Questie.db.global
+        local cacheTime = os.clock()
+        local valid, sizes = inspect(cache)
+        check(valid, "full compiled cache passes startup structural guard: " .. tostring(sizes))
+        if valid then
+            local warm = inspect(cache, sizes)
+            check(warm, "full compiled cache passes saved-length preflight")
+            local total = 0
+            for _, key in ipairs({"npc", "obj", "quest", "item"}) do
+                local ptrs = cache[key.."Ptrs"]
+                local hi, lo = string.byte(ptrs, 1, 2)
+                local count = hi*256 + lo
+                total = total + count
+                print(string.format("[validate-335] cache %s: %d pointers, %d binary bytes", key, count, #cache[key.."Bin"]))
+            end
+            print(string.format("[validate-335] full cache structural preflight: %d pointers, two scans %.3fs (headless CPU only)", total, os.clock()-cacheTime))
+            -- Same-length damage in a real pointer map: copy the eight
+            -- immutable strings, never alter the original global cache.
+            local damaged = {}
+            for _, key in ipairs({"npc", "obj", "quest", "item"}) do
+                damaged[key.."Bin"], damaged[key.."Ptrs"] = cache[key.."Bin"], cache[key.."Ptrs"]
+            end
+            local ptrs = damaged.questPtrs
+            damaged.questPtrs = ptrs:sub(1,5)..string.char(0,0,0)..ptrs:sub(9)
+            local goodZero, whyZero = inspect(damaged, sizes)
+            check(not goodZero and tostring(whyZero):find("invalid or duplicate pointer",1,true) ~= nil,
+                "full cache rejects same-length zero pointer")
+            damaged.questPtrs = ptrs:sub(1,5)..ptrs:sub(12,14)..ptrs:sub(9)
+            local goodDuplicate, whyDuplicate = inspect(damaged, sizes)
+            check(not goodDuplicate and tostring(whyDuplicate):find("invalid or duplicate pointer",1,true) ~= nil,
+                "full cache rejects same-length duplicate offset")
+            damaged.questPtrs = ptrs:sub(1,2)..ptrs:sub(9,11)..ptrs:sub(6)
+            local goodId, whyId = inspect(damaged, sizes)
+            check(not goodId and tostring(whyId):find("invalid or duplicate pointer",1,true) ~= nil,
+                "full cache rejects same-length duplicate id")
+            damaged.questPtrs = ptrs
+            damaged.itemBin = damaged.itemBin:sub(1,-2)
+            local goodTruncation, whyTruncation = inspect(damaged, sizes)
+            check(not goodTruncation and tostring(whyTruncation):find("cache length changed",1,true) ~= nil,
+                "full cache rejects truncated item binary")
+            check(inspect(cache, sizes), "full original cache remains valid after isolated faults")
+        end
         QuestieDB:Initialize()
         print(string.format("[validate-335] Compiled in %.1fs", os.clock() - t0))
         local Q = QuestieDB.QueryQuestSingle
