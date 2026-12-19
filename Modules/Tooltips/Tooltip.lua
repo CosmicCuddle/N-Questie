@@ -59,7 +59,7 @@ end
 ---@param name string The name of the object or NPC the tooltip should show on
 ---@param starterId number The ID of the object or NPC the tooltip should show on
 ---@param key string @Either m_<npcId> or o_<objectId>
-function QuestieTooltips:RegisterQuestStartTooltip(questId, name, starterId, key)
+function QuestieTooltips:RegisterQuestStartTooltip(questId, name, starterId, key, available)
     if not QuestieTooltips.lookupByKey[key] then
         QuestieTooltips.lookupByKey[key] = {};
     end
@@ -70,9 +70,36 @@ function QuestieTooltips:RegisterQuestStartTooltip(questId, name, starterId, key
         questId = questId,
         name = name,
         starterId = starterId,
+        available = available == true or nil,
     };
     QuestieTooltips.lookupByKey[key][tostring(questId) .. " " .. name .. " " .. starterId] = tooltip
     tinsert(QuestieTooltips.lookupKeysByQuestId[questId], key)
+end
+
+-- Remove only explicitly tagged offer lines. Finishers use the same
+-- registration function but are untagged; objective registration is separate.
+function QuestieTooltips:RemoveAvailableQuestStarts(questId)
+    local keys = self.lookupKeysByQuestId[questId]
+    if not keys then return end
+    local keep, visited = {}, {}
+    for _, key in pairs(keys) do
+        if not visited[key] then
+            visited[key] = true
+            local lines = self.lookupByKey[key]
+            local remaining = false
+            if lines then
+                for index, line in pairs(lines) do
+                    if line.questId == questId then
+                        if line.available == true and not line.objective then lines[index] = nil
+                        else remaining = true end
+                    end
+                end
+                if not next(lines) then self.lookupByKey[key] = nil end
+            end
+            if remaining then keep[#keep+1] = key end
+        end
+    end
+    self.lookupKeysByQuestId[questId] = #keep > 0 and keep or nil
 end
 
 ---@param questId number

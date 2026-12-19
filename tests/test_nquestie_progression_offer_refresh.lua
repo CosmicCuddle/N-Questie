@@ -1,0 +1,101 @@
+-- Exercise actual renderer, map queue and tooltip modules with synthetic UI.
+assert(loadfile("Modules/Libs/QuestieLoader.lua"))()
+QuestieCompat={Is335=true,C_Timer={},C_Map={},HBD={},HBDPins={}}
+Questie={started=true,db={profile={},char={complete={},hidden={}}},Debug=function() end,
+    ICON_TYPE_AVAILABLE=1,ICON_TYPE_AVAILABLE_GRAY=2,ICON_TYPE_REPEATABLE=3,
+    ICON_TYPE_PVPQUEST=4,ICON_TYPE_EVENTQUEST=5,LOWLEVEL_RANGE=100,LOWLEVEL_OFFSET=101}
+local m=function(n) return QuestieLoader:CreateModule(n) end
+local jobs,passes={},{}
+local thread=m("ThreadLib")
+thread.ThreadSimple=function(fn) jobs[#jobs+1]=fn end
+thread.Thread=function(fn) passes[#passes+1]=fn;return {Cancel=function() end} end
+local db=m("QuestieDB")
+local quests={}
+for i=1,5 do quests[i]={Id=i,Starts={NPC={7}},requiredLevel=1,level=1} end
+db.questData=quests;db.autoBlacklist={}
+db.GetQuest=function(id) return quests[id] end
+db.GetNPC=function() return {id=7,name="Synthetic",spawns={[1]={{10,10}}}} end
+db.GetQuestTagInfo=function() end
+db.IsActiveEventQuest=function() return false end
+db.IsPvPQuest=db.IsActiveEventQuest;db.IsTrivial=db.IsActiveEventQuest
+db.IsRepeatable=db.IsActiveEventQuest;db.IsDungeonQuest=db.IsActiveEventQuest;db.IsRaidQuest=db.IsActiveEventQuest
+db.IsLevelRequirementsFulfilled=function() return true end
+db.IsDoable=function(id) return id~=5 end
+db.IsComplete=function() return 0 end
+db.QueryQuestSingle=function(id,key) if id==1 and key=="childQuests" then return {2} end end
+m("ZoneDB").GetDungeons=function() return {} end
+m("QuestiePlayer").GetPlayerLevel=function() return 60 end
+local player=m("QuestiePlayer");player.currentQuestlog={}
+m("QuestieCorrections").hiddenQuests={}
+m("QuestieQuestBlacklist").AQWarEffortQuests={}
+m("IsleOfQuelDanas").quests={}
+GetQuestGreenRange=function() return 5 end
+IsInInstance=function() return false end
+assert(loadfile("Modules/Map/QuestieMap.lua"))()
+assert(loadfile("Modules/Tooltips/Tooltip.lua"))()
+assert(loadfile("Modules/Quest/AvailableQuests.lua"))()
+local map,tips,available=m("QuestieMap"),m("QuestieTooltips"),m("AvailableQuests")
+local draws={}
+map.DrawWorldIcon=function(_,data)
+    draws[#draws+1]=data.Id
+    return {}
+end
+local checks=0
+local function check(v,label) assert(v,label);checks=checks+1 end
+local locked={[2]=true,[3]=true}
+available.DrawAvailableQuest(quests[3])
+check(#draws==1,"no filter by default")
+check(available.SetProgressionOfferPredicate(function(id) return locked[id] and "locked" or "unknown" end),"install test policy")
+available.DrawAvailableQuest(quests[3])
+check(#draws==1,"direct locked offer")
+player.currentQuestlog[3]=true
+available.DrawAvailableQuest(quests[3])
+check(#draws==2,"accepted offer protected")
+player.currentQuestlog[3]=nil
+Questie.db.char.complete[3]=true
+check(not available.IsProgressionOfferLocked(3),"completed history protected")
+Questie.db.char.complete[3]=nil
+player.currentQuestlog[1]=true
+available.CalculateAndDrawAll()
+passes[#passes]()
+check(not db.activeChildQuests[2],"locked child not marked active")
+check(#jobs==1,"ordinary unlocked quest queued; locked and normal blocked excluded")
+locked[4]=true
+jobs[1]()
+check(#draws==2,"queued render rechecks fresh policy")
+local function frame(id,name,kind,loaded)
+    local f={data={Id=id,Type=kind},_loaded=loaded}
+    function f:Unload()
+        assert(self._loaded,"target queue detached before unload")
+        self.unloaded=true;self.data=nil
+        map.questIdFrames[id][name]=nil
+    end
+    _G[name]=f
+    map.questIdFrames[id]=map.questIdFrames[id] or {}
+    map.questIdFrames[id][name]=name
+    return f
+end
+local a=frame(3,"NQtestA","available",false)
+local b=frame(3,"NQtestB","available",false)
+local c=frame(3,"NQtestC","complete",true)
+local d=frame(4,"NQtestD","objective",true)
+map:QueueDraw(map.ICON_MAP_TYPE,Questie,a)
+map:QueueDraw(map.ICON_MINIMAP_TYPE,Questie,b)
+map:QueueDraw(map.ICON_MAP_TYPE,Questie,d)
+tips:RegisterQuestStartTooltip(3,"Starter",7,"m_7",true)
+tips:RegisterQuestStartTooltip(3,"Finisher",8,"m_8")
+tips:RegisterObjectiveTooltip(3,"m_7",{Index=1})
+tips:RegisterQuestStartTooltip(99,"Other",7,"m_7",true)
+m("QuestieQuest")._isResetting=true
+check(not available.RefreshProgressionOffers() and not a.unloaded,"defer during reset")
+m("QuestieQuest")._isResetting=nil
+check(available.RefreshProgressionOffers(),"targeted refresh")
+check(a.unloaded and b.unloaded and not c.unloaded and not d.unloaded,"available only")
+check(#map._mapDrawQueue==1 and map._mapDrawQueue[1][2]==d and #map._minimapDrawQueue==0,"pending offer queues pruned")
+check(tips.lookupByKey.m_7["3 Starter 7"]==nil,"offer tooltip removed")
+check(tips.lookupByKey.m_7["3 1"] and tips.lookupByKey.m_7["99 Other 7"],"objective and other quest tooltip kept")
+check(tips.lookupByKey.m_8["3 Finisher 8"] and #tips.lookupKeysByQuestId[3]==2,"finisher and reverse index kept")
+check(available.SetProgressionOfferPredicate(nil) and not available.IsProgressionOfferLocked(3),"reversible policy")
+QuestieCompat.Is335=false
+check(not available.SetProgressionOfferPredicate(function() return "locked" end),"other client cannot enable")
+print("STAGE4_OFFER_REFRESH_PASS checks="..checks)

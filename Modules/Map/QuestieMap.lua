@@ -161,6 +161,40 @@ local minimapDrawQueue = {};
 QuestieMap._mapDrawQueue = mapDrawQueue
 QuestieMap._minimapDrawQueue = minimapDrawQueue
 
+-- Only availability pins, never objective/complete/manual pins. Detach
+-- queued calls before recycling their frames, so they cannot reappear later.
+function QuestieMap:UnloadAvailableQuestFrames(questIds)
+    local frames = {}
+    for questId in pairs(questIds) do
+        for _, frame in pairs(self:GetFramesForQuest(questId)) do
+            if frame.data and frame.data.Type == "available" then frames[frame] = true end
+        end
+    end
+    if not next(frames) then return end
+    local function prune(queue)
+        local write = 1
+        for read = 1, #queue do
+            if not frames[queue[read][2]] then
+                queue[write] = queue[read]
+                write = write + 1
+            end
+        end
+        for i = #queue, write, -1 do queue[i] = nil end
+    end
+    prune(mapDrawQueue)
+    prune(minimapDrawQueue)
+    for frame in pairs(frames) do
+        -- No queued call remains. 335 HBD removal tolerates an unregistered
+        -- pin; the normal unload path also releases waypoints and HUD pins.
+        frame._loaded = true
+        frame:Unload()
+    end
+    for questId in pairs(questIds) do
+        local index = self.questIdFrames[questId]
+        if index and not next(index) then self.questIdFrames[questId] = nil end
+    end
+end
+
 function QuestieMap:InitializeQueue() -- now called on every loading screen
     Questie:Debug(Questie.DEBUG_DEVELOP, "[QuestieMap] Starting draw queue timer!")
     local isInInstance, instanceType = IsInInstance()

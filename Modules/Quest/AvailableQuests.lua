@@ -36,6 +36,51 @@ local timer
 -- Keep track of all available quests to unload undoable when abandoning a quest
 local availableQuests = {}
 
+-- Dormant until a reviewed, 335-only policy is explicitly installed.
+local progressionPredicate
+local progressionOffers = {}
+
+function AvailableQuests.SetProgressionOfferPredicate(predicate)
+    if not QuestieCompat or not QuestieCompat.Is335 then return false end
+    if predicate ~= nil and type(predicate) ~= "function" then return false end
+    progressionPredicate = predicate
+    return true
+end
+
+function AvailableQuests.IsProgressionOfferLocked(questId)
+    if not progressionPredicate then return false end
+    if QuestiePlayer.currentQuestlog and QuestiePlayer.currentQuestlog[questId] then return false end
+    if Questie.db and Questie.db.char and Questie.db.char.complete and Questie.db.char.complete[questId] then return false end
+    return progressionPredicate(questId) == "locked"
+end
+
+-- Explicit refresh seam for a future verified-state listener. Do not cancel
+-- SmoothReset's in-flight callback or start drawing before initialization.
+function AvailableQuests.RefreshProgressionOffers()
+    if not QuestieCompat or not QuestieCompat.Is335 or not Questie.started then return false end
+    local questModule = QuestieLoader:ImportModule("QuestieQuest")
+    if questModule._isResetting then return false end
+    local inInstance, instanceType = IsInInstance()
+    if inInstance and (instanceType == "raid" or instanceType == "pvp" or instanceType == "arena") then return false end
+    local locked = {}
+    for questId in pairs(progressionOffers) do
+        if AvailableQuests.IsProgressionOfferLocked(questId) then
+            locked[questId] = true
+        end
+    end
+    if next(locked) then
+        QuestieMap:UnloadAvailableQuestFrames(locked)
+        for questId in pairs(locked) do
+            QuestieTooltips:RemoveAvailableQuestStarts(questId)
+            availableQuests[questId] = nil
+            if QuestieDB.activeChildQuests then QuestieDB.activeChildQuests[questId] = nil end
+            progressionOffers[questId] = nil
+        end
+    end
+    AvailableQuests.CalculateAndDrawAll()
+    return true
+end
+
 local dungeons = ZoneDB:GetDungeons()
 
 local _CalculateAvailableQuests, _DrawChildQuests, _AddStarter, _DrawAvailableQuest, _GetQuestIcon, _GetIconScaleForAvailable, _HasProperDistanceToAlreadyAddedSpawns
@@ -54,6 +99,8 @@ end
 --Draw a single available quest, it is used by the CalculateAndDrawAll function.
 ---@param quest Quest
 function AvailableQuests.DrawAvailableQuest(quest) -- prevent recursion
+    if AvailableQuests.IsProgressionOfferLocked(quest.Id) then return end
+    if QuestieCompat and QuestieCompat.Is335 then progressionOffers[quest.Id] = true end
     --? Some quests can be started by both an NPC and a GameObject
 
     if quest.Starts["GameObject"] then
@@ -141,6 +188,8 @@ _CalculateAvailableQuests = function()
             end
         end
 
+        if AvailableQuests.IsProgressionOfferLocked(questId) then return end
+
         if (
             ((not showRepeatableQuests) and QuestieDB.IsRepeatable(questId)) or     -- Don't show repeatable quests if option is disabled
             ((not showPvPQuests) and QuestieDB.IsPvPQuest(questId)) or              -- Don't show PvP quests if option is disabled
@@ -219,7 +268,7 @@ _DrawChildQuests = function(questId, currentQuestlog, completedQuests)
                     break
                 end
             end
-            if (not blockedByExclusiveTo) then
+            if (not blockedByExclusiveTo) and not AvailableQuests.IsProgressionOfferLocked(childQuestId) then
                 QuestieDB.activeChildQuests[childQuestId] = true
                 availableQuests[childQuestId] = true
                 -- Draw them right away and skip all other irrelevant checks
@@ -232,6 +281,8 @@ end
 ---@param questId number
 _DrawAvailableQuest = function(questId)
     NewThread(function()
+        -- The coroutine may run after a progression notification.
+        if AvailableQuests.IsProgressionOfferLocked(questId) then return end
         local quest = QuestieDB.GetQuest(questId)
         if (not quest.tagInfoWasCached) then
             QuestieDB.GetQuestTagInfo(questId) -- cache to load in the tooltip
@@ -273,7 +324,7 @@ _AddStarter = function(starter, quest, tooltipKey)
         return
     end
 
-    QuestieTooltips:RegisterQuestStartTooltip(quest.Id, starter.name, starter.id, tooltipKey)
+    QuestieTooltips:RegisterQuestStartTooltip(quest.Id, starter.name, starter.id, tooltipKey, true)
 
     local starterIcons = {}
     local starterLocs = {}
