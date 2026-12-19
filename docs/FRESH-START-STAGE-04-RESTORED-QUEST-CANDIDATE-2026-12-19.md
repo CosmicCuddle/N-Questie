@@ -1,0 +1,3 @@
+# Restored quest candidate (19 December 2026)
+
+Owner approved isolated development. Correct only verified starter and repeatability fields; preserve objectives, blacklist and existing NPC relationships. Provided-item support validates resolved u24 item reference, preserving existing custom records when absent. Dormant 109681/109684 candidate and exact negative reward rules, successor alternative only if both records admitted and existing alternatives unchanged. No TOC registration. Need all objective slots, actual M'uru item-use target and reviewed missing/stale evidence visibility policy before activation. No invented spawn data or rewrite of RewardNextQuest. No production or server changes.
