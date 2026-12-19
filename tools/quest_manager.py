@@ -10,6 +10,7 @@ from quest_manager_db import ConnectionInput, read_world
 from quest_manager_coordinates import attach as attach_map_evidence
 import quest_manager_profiles as profiles
 from quest_manager_editor import Drafts, original, draft, SLOTS
+import quest_manager_draft_file as draft_file
 
 
 class App:
@@ -57,6 +58,14 @@ class App:
         self.edit.pack(side="left", padx=8)
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
         self.stop.pack(side="left", padx=8)
+        draft_buttons = ttk.Frame(panel)
+        draft_buttons.pack(fill="x", pady=(0, 8))
+        self.save_drafts_button = ttk.Button(draft_buttons, text="Save drafts to file",
+                                             command=self.save_drafts, state="disabled")
+        self.save_drafts_button.pack(side="left")
+        self.open_drafts_button = ttk.Button(draft_buttons, text="Open saved drafts",
+                                             command=self.open_drafts, state="disabled")
+        self.open_drafts_button.pack(side="left", padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
         panes = ttk.Panedwindow(panel, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -210,6 +219,8 @@ class App:
     def launch(self, operation):
         self.busy = True
         self.edit.configure(state="disabled")
+        self.save_drafts_button.configure(state="disabled")
+        self.open_drafts_button.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
@@ -262,9 +273,55 @@ class App:
             self.show()
         self.root.after(100, self.poll)
 
+    def save_drafts(self):
+        if self.busy or not len(self.drafts):
+            return
+        if not messagebox.askyesno("Save local drafts?",
+                "This file contains private quest text and IDs, not credentials. Keep it local; do not upload it.",
+                parent=self.root):
+            return
+        path = filedialog.asksaveasfilename(parent=self.root, defaultextension=draft_file.SUFFIX,
+                   filetypes=[("N-Questie drafts", "*.nqdraft.json")],
+                   initialfile="quest-edits.nqdraft.json")
+        if not path:
+            return
+        try:
+            draft_file.save(path, self.records, self.drafts)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        self.status.set(f"{len(self.drafts)} local drafts saved. No source or addon changes.")
+
+    def open_drafts(self):
+        if self.busy or not self.records:
+            return
+        path = filedialog.askopenfilename(parent=self.root,
+                                          filetypes=[("N-Questie drafts", "*.nqdraft.json")])
+        if not path:
+            return
+        try:
+            restored = draft_file.load(path, self.records)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        if len(self.drafts) and not messagebox.askyesno("Replace current drafts?",
+                "Replace the current in-memory drafts with the validated file?", parent=self.root):
+            return
+        self.drafts = restored
+        for index, row in enumerate(self.records):
+            candidate = None
+            if row["status"] == "Review required":
+                try:
+                    candidate = self.drafts.get(row)
+                except ReviewError:
+                    pass
+            self.tree.set(str(index), "status", "Local draft" if candidate else row["status"])
+        self.show()
+        self.status.set(f"{len(restored)} local drafts reopened. Source evidence matches; generation is not approved.")
+
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
-            "Replace current review?", "A successful new import will discard all unsaved local drafts.",
+            "Replace current review?", "A successful new import clears current in-memory drafts. Save them to a local file first if needed.",
             parent=parent or self.root)
 
     def close(self):
@@ -272,7 +329,7 @@ class App:
             self.status.set("Cancel the active review before closing.")
             return
         if not len(self.drafts) or messagebox.askyesno(
-                "Close Quest Manager?", "Unsaved local drafts will be discarded.", parent=self.root):
+                "Close Quest Manager?", "Current in-memory drafts will be discarded. Previously saved files remain.", parent=self.root):
             self.root.destroy()
 
     def edit_selected(self):
@@ -364,6 +421,8 @@ class App:
             except ReviewError:
                 editable = False
         self.edit.configure(state="normal" if editable and not self.busy else "disabled")
+        self.save_drafts_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
+        self.open_drafts_button.configure(state="normal" if self.records and not self.busy else "disabled")
         if selected:
             self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
         self.details.configure(state="normal")
