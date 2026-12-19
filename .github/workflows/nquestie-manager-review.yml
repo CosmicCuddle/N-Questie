@@ -1,0 +1,19 @@
+name: NAXX Quest Manager review tests
+on:
+  push:
+    paths:
+      - 'tools/quest_manager*.py'
+      - 'tools/test_quest_manager*.py'
+      - '.github/workflows/nquestie-manager-review.yml'
+jobs:
+  review:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Review tests
+        run: python -m unittest discover -s tools -p test_quest_manager_review.py -v
+      - name: Verify GUI imports
+        run: python -c "import sys; sys.path.insert(0, 'tools'); import quest_manager"

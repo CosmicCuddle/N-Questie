@@ -1,0 +1,143 @@
+"""NAXX Quest Manager — first working offline review slice."""
+import json
+import queue
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog
+
+from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title("NAXX Quest Manager — Development")
+        root.geometry("1050x720")
+        root.minsize(760, 520)
+        root.configure(bg="#17212c")
+        self.cancel = threading.Event()
+        self.events = queue.Queue()
+        self.busy = False
+        self.records = []
+        self.path = tk.StringVar()
+        self.ids = tk.StringVar()
+        self.status = tk.StringVar(value="Select a local HeidiSQL world export.")
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure(".", font=("Segoe UI", 12), background="#17212c", foreground="#f2f5f8")
+        style.configure("TEntry", fieldbackground="#263748", foreground="#f2f5f8", insertcolor="white")
+        style.configure("TButton", padding=9, background="#31465a")
+        style.map("TButton", background=[("active", "#456581")])
+        style.configure("Treeview", background="#263748", fieldbackground="#263748",
+                        foreground="#f2f5f8", rowheight=32)
+        style.configure("Treeview.Heading", background="#31465a", foreground="#f2f5f8")
+        panel = ttk.Frame(root, padding=18)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text="Import quests • Offline review", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        ttk.Label(panel, text="Read-only preview. No addon, master or server changes.").pack(anchor="w", pady=(2, 12))
+        file_row = ttk.Frame(panel)
+        file_row.pack(fill="x")
+        ttk.Entry(file_row, textvariable=self.path).pack(side="left", fill="x", expand=True)
+        ttk.Button(file_row, text="Choose export", command=self.choose).pack(side="left", padx=(8, 0))
+        ttk.Label(panel, text="Quest IDs or ranges (paste up to 100)").pack(anchor="w", pady=(12, 2))
+        ttk.Entry(panel, textvariable=self.ids).pack(fill="x")
+        buttons = ttk.Frame(panel)
+        buttons.pack(fill="x", pady=10)
+        self.run = ttk.Button(buttons, text="Review selected quests", command=self.start)
+        self.run.pack(side="left")
+        self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
+        self.stop.pack(side="left", padx=8)
+        ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
+        panes = ttk.Panedwindow(panel, orient="vertical")
+        panes.pack(fill="both", expand=True, pady=(8, 0))
+        listing = ttk.Frame(panes)
+        panes.add(listing, weight=1)
+        self.tree = ttk.Treeview(listing, columns=("id", "name", "status"), show="headings", height=6)
+        for key, width in (("id", 100), ("name", 400), ("status", 200)):
+            self.tree.heading(key, text=key.title())
+            self.tree.column(key, width=width)
+        scroll = ttk.Scrollbar(listing, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", self.show)
+        detail = ttk.Frame(panes)
+        panes.add(detail, weight=2)
+        self.details = tk.Text(detail, wrap="word", bg="#101923", fg="#f2f5f8",
+                               font=("Segoe UI", 12), padx=10, pady=10, state="disabled")
+        scroll = ttk.Scrollbar(detail, command=self.details.yview)
+        self.details.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.details.pack(fill="both", expand=True)
+        root.after(100, self.poll)
+
+    def choose(self):
+        chosen = filedialog.askopenfilename(filetypes=[("World exports", "*.sql *.zip"), ("All files", "*.*")])
+        if chosen:
+            self.path.set(chosen)
+
+    def start(self):
+        if self.busy:
+            return
+        try:
+            ids = parse_ids(self.ids.get())
+            path = self.path.get()
+            if not path:
+                raise ReviewError("Choose a local world export first.")
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        self.busy = True
+        self.cancel.clear()
+        self.run.configure(state="disabled")
+        self.stop.configure(state="normal")
+        self.status.set("Reading selected records. Previous review remains unchanged until complete.")
+        def worker():
+            try:
+                result = preview(ids, *read_snapshot(path, ids, self.cancel.is_set))
+                self.events.put(("ok", result))
+            except ReviewError as error:
+                self.events.put(("error", str(error)))
+            except Exception:
+                self.events.put(("error", "Unable to read export. Check file access and supported HeidiSQL format."))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def poll(self):
+        try:
+            kind, value = self.events.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            self.busy = False
+            self.run.configure(state="normal")
+            self.stop.configure(state="disabled")
+            if self.cancel.is_set():
+                self.status.set("Import cancelled. Previous review retained.")
+            elif kind == "error":
+                self.status.set(value)
+            else:
+                self.records = value
+                self.tree.delete(*self.tree.get_children())
+                for index, row in enumerate(value):
+                    self.tree.insert("", "end", iid=str(index),
+                                     values=(row["id"], row.get("name", "—"), row["status"]))
+                self.status.set(f"{len(value)} selected records reviewed. Generation is not available in this slice.")
+                if value:
+                    self.tree.selection_set("0")
+                    self.show()
+        self.root.after(100, self.poll)
+
+    def show(self, _event=None):
+        selected = self.tree.selection()
+        if selected:
+            row = self.records[int(selected[0])]
+            self.details.configure(state="normal")
+            self.details.delete("1.0", "end")
+            self.details.insert("1.0", json.dumps(row, ensure_ascii=False, indent=2))
+            self.details.configure(state="disabled")
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
