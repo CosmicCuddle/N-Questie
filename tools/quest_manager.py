@@ -3,7 +3,7 @@ import json
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 
 from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
 from quest_manager_db import ConnectionInput, read_world
@@ -13,6 +13,7 @@ from quest_manager_editor import Drafts, original, draft, SLOTS
 import quest_manager_draft_file as draft_file
 import quest_manager_generate as candidate_generator
 import quest_manager_backup as recovery
+import quest_manager_addon_backup as addon_backup
 
 
 class App:
@@ -77,6 +78,11 @@ class App:
         self.backup_button.pack(side="left")
         self.restore_button = ttk.Button(backup_buttons, text="Restore backup to new file", command=self.restore_file)
         self.restore_button.pack(side="left", padx=8)
+        self.addon_backup_button = ttk.Button(backup_buttons, text="Back up addon folder", command=self.backup_addon)
+        self.addon_backup_button.pack(side="left", padx=8)
+        self.addon_restore_button = ttk.Button(backup_buttons, text="Recover addon folder", command=self.restore_addon)
+        self.addon_restore_button.pack(side="left")
+
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
         panes = ttk.Panedwindow(panel, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -227,7 +233,7 @@ class App:
         ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=10, column=1, pady=12)
         ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=10, column=0, pady=12)
 
-    def launch(self, operation):
+    def launch(self, operation, folder_recovery=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
@@ -235,19 +241,21 @@ class App:
         self.generate_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
+        self.addon_backup_button.configure(state="disabled")
+        self.addon_restore_button.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
-        self.stop.configure(state="normal")
-        self.status.set("Reading selected records. Previous review remains unchanged until complete.")
+        self.stop.configure(state="disabled" if folder_recovery else "normal")
+        self.status.set("Copying offline addon files. Existing records and files remain unchanged." if folder_recovery else "Reading selected records. Previous review remains unchanged until complete.")
         def worker():
             try:
                 result = operation()
-                self.events.put(("ok", result))
+                self.events.put(("folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
-                self.events.put(("error", "Unable to read export. Check file access and supported HeidiSQL format."))
+                self.events.put(("error", "Offline folder recovery failed." if folder_recovery else "Unable to read export. Check file access and supported HeidiSQL format."))
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
@@ -264,6 +272,8 @@ class App:
             if self.cancel.is_set():
                 self.status.set("Import cancelled. Previous review retained.")
             elif kind == "error":
+                self.status.set(value)
+            elif kind == "folder_recovery":
                 self.status.set(value)
             else:
                 self.drafts.clear()
@@ -418,6 +428,40 @@ class App:
             return
         self.status.set("File recovered. Reopen drafts against matching source; candidates remain review-only.")
 
+    def addon_folder_operation(self, restoring):
+        if self.busy:
+            return
+        source = filedialog.askdirectory(parent=self.root, title="Choose backup folder" if restoring else "Choose offline Questie-335 addon folder", mustexist=True)
+        if not source:
+            return
+        parent = filedialog.askdirectory(parent=self.root, title="Choose offline destination parent (outside AddOns and WTF)", mustexist=True)
+        if not parent:
+            return
+        name = simpledialog.askstring("New folder name", "Enter a new folder name:", parent=self.root)
+        if not name:
+            return
+        try:
+            if len(addon_backup.relative_name(name).parts) != 1:
+                raise ReviewError("Enter one folder name, not a path.")
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        from pathlib import Path
+        target = Path(parent) / name
+        if not messagebox.askyesno("Offline folder copy?",
+                "Close WoW first. Use only a trusted local source. Copies may contain private custom data; no existing folder is replaced and nothing is installed.", parent=self.root):
+            return
+        def work():
+            count = addon_backup.restore(source, target) if restoring else addon_backup.create(source, target)
+            return f"Offline folder copy completed: {count} files. No addon installation or existing file replacement."
+        self.launch(work, folder_recovery=True)
+
+    def backup_addon(self):
+        self.addon_folder_operation(False)
+
+    def restore_addon(self):
+        self.addon_folder_operation(True)
+
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
             "Replace current review?", "A successful new import clears current in-memory drafts. Save them to a local file first if needed.",
@@ -425,7 +469,7 @@ class App:
 
     def close(self):
         if self.busy:
-            self.status.set("Cancel the active review before closing.")
+            self.status.set("An operation is active. Cancel an import or let an offline copy finish before closing.")
             return
         if not len(self.drafts) or messagebox.askyesno(
                 "Close Quest Manager?", "Current in-memory drafts will be discarded. Previously saved files remain.", parent=self.root):
@@ -525,6 +569,8 @@ class App:
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
+        self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
+        self.addon_restore_button.configure(state="disabled" if self.busy else "normal")
         if selected:
             self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
         self.details.configure(state="normal")
