@@ -1337,8 +1337,11 @@ local function run()
             check(Q(id, "requiredLevel") == v[3] and Q(id, "questLevel") == v[4],
                   "compiled " .. id .. " levels " .. v[3] .. "/" .. v[4])
         end
-        local complete = Questie.db.char.complete
-        local old = complete[9233]
+        -- Headless harness does not run the character login completion cache.
+        -- Supply isolated completion state only for this prerequisite test.
+        local previousComplete = Questie.db.char.complete
+        local complete = {}
+        Questie.db.char.complete = complete
         local hidden = QuestieCorrections.hiddenQuests
         for id in pairs(RAID_PREREQUISITES) do
             local prereq = Q(id,"preQuestSingle")
@@ -1350,7 +1353,7 @@ local function run()
             check(QuestieDB:IsPreQuestSingleFulfilled(prereq), "completed Handbook satisfies prerequisite "..id)
             check(hidden[id] == true and not QuestieDB.IsDoable(id), "raid stays hidden after Handbook "..id)
         end
-        complete[9233] = old
+        Questie.db.char.complete = previousComplete
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.
         -- Runtime overrides (QuestieDB.questDataOverrides) are applied on top of
