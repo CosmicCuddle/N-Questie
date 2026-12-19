@@ -1,8 +1,8 @@
--- N-Questie Stage 3, owner-approved correction batches 01 through 03 (19 Dec 2026).
+-- N-Questie Stage 3, owner-approved correction batches 01 through 04 (19 Dec 2026).
 -- Only existing quest minimum/nominal levels; no other field changes.
 if not (QuestieCompat and QuestieCompat.Is335 and QuestieCompat.RegisterCorrection) then return end
 local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
-QuestieCompat.NQuestieReviewedLevelRevision = 3
+QuestieCompat.NQuestieReviewedLevelRevision = 4
 local verifiedLevels = {
     [567] = {17, 28, 19, 28, "Dangerous!"},
     [684] = {29, 39, 30, 39, "Wanted!  Marez Cowl"},
@@ -31,6 +31,12 @@ local verifiedLevels = {
     [3182] = {40, 43, 40, 48, "Proof of Deed"},
     [3201] = {40, 43, 40, 48, "At Last!"},
     [8424] = {50, 52, 50, 53, "War on the Shadowsworn"},
+    -- Owner-approved batch 04 (19 Dec 2026).
+    [3367] = {40, 46, 40, 48, "Suntara Stones"},
+    [3368] = {40, 46, 40, 48, "Suntara Stones"},
+    [3371] = {40, 46, 40, 55, "Dwarven Justice"},
+    [3372] = {40, 46, 40, 52, "Release Them"},
+    [3566] = {40, 46, 40, 52, "Rise, Obsidion!"},
 }
 QuestieCompat.RegisterCorrection("questData", function()
     local keys, data = QuestieDB.questKeys, QuestieDB.questData
