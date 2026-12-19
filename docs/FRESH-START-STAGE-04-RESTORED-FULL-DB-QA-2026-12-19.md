@@ -1,0 +1,3 @@
+# Restored pair full database test and spell dependency
+
+Selected objective slots, item template and spell conditions reconcile with pinned Core/IP. Both variants require item24156 x1, provided24157 uses spell45351, current target17544 M'uru. Quest9684 text instead names Blood Elf Magisters; no server fix, no global drop override, no fabricated marker. Verify actual native spell effect and later variant separately. Test-only positive fixture exercises the existing reviewed loader and the dormant restored-loader draft through actual correction registry, compilation and readback. Normal M0 and negative fixtures remain; exports reject fixture mode. No actual catalogue registration, no new eligibility rule activation, no cache revision change, no production changes.

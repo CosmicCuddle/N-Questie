@@ -340,6 +340,9 @@ if RESTORED_RELATIONSHIPS then
     ALLOWED.questData[9681]={[QK.startedBy]=true}
     for _,id in ipairs({13840,13841,17718}) do ALLOWED.npcData[id]={[10]=true} end
 end
+-- The positive restoration fixture is explicitly test-only. Export and
+-- coverage paths already reject all NQ_VALIDATE_FIXTURE executions.
+local RESTORED_CANDIDATE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/validate335/restored_blood_knight_candidate.lua"
 -- Allow-list only the level fields that actually change.
 for id, v in pairs(LEVEL_CORRECTIONS) do
     local f = {}
@@ -363,6 +366,19 @@ if BOLVAR_MARKER then
     assert(not fields[7] and not fields[9],"overlapping Bolvar correction")
     fields[7],fields[9]=true,true
     ALLOWED.npcData[1748]=fields
+end
+
+if RESTORED_CANDIDATE then
+    assert(not ALLOWED.questData[109681] and not ALLOWED.questData[109684])
+    ALLOWED.questData[109681]="*"
+    ALLOWED.questData[109684]="*"
+    local fields=ALLOWED.questData[9685] or {}
+    assert(not fields[QK.preQuestSingle])
+    fields[QK.preQuestSingle]=true;ALLOWED.questData[9685]=fields
+    for _,id in ipairs({17717,17718}) do
+        local f=ALLOWED.npcData[id] or {}
+        f[10],f[11]=true,true;ALLOWED.npcData[id]=f
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -1351,6 +1367,16 @@ local function run()
             check(found==(id~=9681),"restored reverse relation "..id)
         end
     end
+    if RESTORED_CANDIDATE then
+        local a,b=QuestieDB.questData[109681],QuestieDB.questData[109684]
+        check(not snapshots.before.questData[109681] and not snapshots.before.questData[109684],"restored candidate IDs absent before test")
+        check(a and b,"both restored rows admitted in full DB")
+        check(a and a[QK.name]=="A Study in Power" and a[QK.questLevel]==-1 and a[QK.requiredLevel]==12,"restored first identity and level")
+        check(b and b[QK.name]=="Claiming the Light" and b[QK.questLevel]==-1 and b[QK.requiredLevel]==12,"restored second identity and level")
+        check(a and not a[QK.objectives],"no invented direct objective")
+        check(b and b[11]==24157 and b[QK.objectives][3][1][1]==24156,"provided item and collected item differ")
+        check(ser(QuestieDB.questData[9685][QK.preQuestSingle])==ser({9684,63866,109684}),"alternate predecessor preserved")
+    end
     print("[validate-335] Onyxia relationship fields asserted: "..onyxiaCount)
     print("[validate-335] raid prerequisites asserted: "..raidCount)
     print("[validate-335] level corrections asserted: " .. levelCount)
@@ -1483,6 +1509,40 @@ local function run()
                 check(found==(id~=9681),"compiled restored reverse relation "..id)
             end
             check(hidden[7381] and hidden[7382],"Korrak blacklist preserved")
+        end
+        if RESTORED_CANDIDATE then
+            for id,start in pairs({[109681]=17717,[109684]=17718}) do
+                local finish=start==17717 and 17718 or 17717
+                check(Q(id,"requiredLevel")==12 and Q(id,"questLevel")==-1,"compiled scaled level "..id)
+                check(Q(id,"requiredRaces")==512 and Q(id,"requiredClasses")==2,"compiled class and race "..id)
+                check(ser(normalize(Q(id,"startedBy")))==ser({{start}}),"compiled restored starter "..id)
+                check(ser(normalize(Q(id,"finishedBy")))==ser({{finish}}),"compiled restored ender "..id)
+                check(Q(id,"specialFlags")==0 or Q(id,"specialFlags")==nil,"compiled restored nonrepeatable "..id)
+                check(not hidden[id],"restored candidate not inherited hidden "..id)
+                local function has(list,want)
+                    for _,v in ipairs(list or {}) do if v==want then return true end end
+                    return false
+                end
+                check(has(QuestieDB.QueryNPCSingle(start,"questStarts"),id),"compiled restored reverse starter "..id)
+                check(has(QuestieDB.QueryNPCSingle(finish,"questEnds"),id),"compiled restored reverse ender "..id)
+            end
+            check(Q(109684,"sourceItemId")==24157,"compiled provided item")
+            local obj=Q(109684,"objectives")
+            check(obj and obj[3] and #obj[3]==1 and obj[3][1][1]==24156,"compiled item objective")
+            check(not normalize(Q(109681,"objectives")),"compiled no direct objectives")
+            check(ser(Q(109681,"preQuestSingle"))==ser({9678}),"compiled first prerequisite")
+            check(ser(Q(109684,"preQuestSingle"))==ser({109681}),"compiled second prerequisite")
+            local alt=Q(9685,"preQuestSingle")
+            check(ser(alt)==ser({9684,63866,109684}),"compiled all successor alternatives")
+            local oldComplete=Questie.db.char.complete
+            for _,id in ipairs(alt or {}) do
+                Questie.db.char.complete={[id]=true}
+                check(QuestieDB:IsPreQuestSingleFulfilled(alt),"alternate completion satisfies "..id)
+            end
+            Questie.db.char.complete={}
+            check(not QuestieDB:IsPreQuestSingleFulfilled(alt),"no predecessor blocks")
+            Questie.db.char.complete=oldComplete
+            print("RESTORED_FULL_DB_CANDIDATE_PASS")
         end
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.

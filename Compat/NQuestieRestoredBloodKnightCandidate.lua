@@ -1,6 +1,7 @@
 -- Owner-approved isolated development, NOT activation. No TOC registration.
--- IP3246f8e zone_silvermoon.sql and selected owner metadata. Remaining
--- objective slots and the actual M'uru item-use target require native review.
+-- IP3246f8e zone_silvermoon.sql and selected owner metadata. All requested
+-- objective slots and actual configured item-use target reconciled.
+-- Native spell delivery and marker behaviour remain unverified.
 local source="https://github.com/CosmicCuddle/mod-individual-progression/blob/3246f8e078888eddea06bdb0c246b26cb436ca23/data/sql/world/base/zone_silvermoon.sql#L120-L127"
 local data={
     quests={
@@ -12,6 +13,9 @@ local data={
             preQuestSingle={109681},nextQuestInChain=9685,startedByNpcs={17718},
             finishedByNpcs={17717},sourceItemId=24157,itemObjectives={24156}},
     },
+    -- Verified metadata for review only. No global item drop modification.
+    itemUse={provided=24157,required=24156,count=1,spell=45351,target=17544,
+        laterQuest=9684,restoredQuest=109684},
     rewardRules={
         {quest=109681,kind="not-rewarded",rewardQuest=66012,reviewed=true,source=source},
         {quest=109684,kind="not-rewarded",rewardQuest=66012,reviewed=true,source=source},
