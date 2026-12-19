@@ -12,6 +12,7 @@ import quest_manager_profiles as profiles
 from quest_manager_editor import Drafts, original, draft, SLOTS
 import quest_manager_draft_file as draft_file
 import quest_manager_generate as candidate_generator
+import quest_manager_backup as recovery
 
 
 class App:
@@ -70,6 +71,12 @@ class App:
         self.generate_button = ttk.Button(draft_buttons, text="Generate title candidate",
                                           command=self.generate_candidate, state="disabled")
         self.generate_button.pack(side="left", padx=8)
+        backup_buttons = ttk.Frame(panel)
+        backup_buttons.pack(fill="x", pady=(0, 8))
+        self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
+        self.backup_button.pack(side="left")
+        self.restore_button = ttk.Button(backup_buttons, text="Restore backup to new file", command=self.restore_file)
+        self.restore_button.pack(side="left", padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
         panes = ttk.Panedwindow(panel, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -226,6 +233,8 @@ class App:
         self.save_drafts_button.configure(state="disabled")
         self.open_drafts_button.configure(state="disabled")
         self.generate_button.configure(state="disabled")
+        self.backup_button.configure(state="disabled")
+        self.restore_button.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
@@ -358,6 +367,57 @@ class App:
             return
         self.status.set("Review-only Lua candidate saved with selected M0 evidence hash. No registration or installation.")
 
+    def backup_file(self):
+        if self.busy:
+            return
+        source = filedialog.askopenfilename(parent=self.root, title="Choose saved draft or candidate",
+                     filetypes=[("Quest Manager files", "*.nqdraft.json *.nqcandidate.lua")])
+        if not source:
+            return
+        if not messagebox.askyesno("Create recovery copy?",
+                "This backup is not encrypted and may contain private quest text. Keep it local.", parent=self.root):
+            return
+        destination = filedialog.asksaveasfilename(parent=self.root, defaultextension=recovery.SUFFIX,
+                          filetypes=[("Quest Manager backup", "*.nqbackup.json")],
+                          initialfile="quest-recovery.nqbackup.json")
+        if not destination:
+            return
+        try:
+            recovery.backup(source, destination)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        self.status.set("Recovery copy saved with SHA256 integrity check. Original file unchanged.")
+
+    def restore_file(self):
+        if self.busy:
+            return
+        source = filedialog.askopenfilename(parent=self.root, title="Choose backup",
+                     filetypes=[("Quest Manager backup", "*.nqbackup.json")])
+        if not source:
+            return
+        try:
+            kind, _ = recovery.inspect(source)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        if not messagebox.askyesno("Recover to a new file?",
+                "Integrity checked, not authenticated. Nothing will be opened or installed. Existing files cannot be replaced.",
+                parent=self.root):
+            return
+        suffix = recovery.KINDS[kind]
+        destination = filedialog.asksaveasfilename(parent=self.root, defaultextension=suffix,
+                          filetypes=[("Recovered manager file", "*"+suffix)],
+                          initialfile="recovered"+suffix)
+        if not destination:
+            return
+        try:
+            recovery.restore(source, destination)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        self.status.set("File recovered. Reopen drafts against matching source; candidates remain review-only.")
+
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
             "Replace current review?", "A successful new import clears current in-memory drafts. Save them to a local file first if needed.",
@@ -463,6 +523,8 @@ class App:
         self.save_drafts_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.open_drafts_button.configure(state="normal" if self.records and not self.busy else "disabled")
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
+        self.backup_button.configure(state="disabled" if self.busy else "normal")
+        self.restore_button.configure(state="disabled" if self.busy else "normal")
         if selected:
             self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
         self.details.configure(state="normal")
