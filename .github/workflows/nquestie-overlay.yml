@@ -105,6 +105,8 @@ jobs:
           ! grep -Fq 'NQuestieProgressionEligibility.lua' Questie-335.toc
       - name: Test dormant progression offer rendering and targeted refresh
         run: lua5.1 tests/test_nquestie_progression_offer_refresh.lua
+      - name: Test dormant progression-aware search and zone suggestions
+        run: lua5.1 tests/test_nquestie_progression_search_zone.lua
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)

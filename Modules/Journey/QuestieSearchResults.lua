@@ -12,6 +12,7 @@ local _QuestieJourney = QuestieJourney.private
 local QuestieJourneyUtils = QuestieLoader:ImportModule("QuestieJourneyUtils")
 ---@type QuestieSearch
 local QuestieSearch = QuestieLoader:ImportModule("QuestieSearch")
+local AvailableQuests = QuestieLoader:ImportModule("AvailableQuests")
 ---@type QuestieMap
 local QuestieMap = QuestieLoader:ImportModule("QuestieMap")
 ---@type QuestieDB
@@ -342,21 +343,23 @@ function QuestieSearchResults:SpawnDetailsFrame(f, spawn, spawnType)
         local startQuests = {};
         local counter = 1;
         for _, v in pairs(questStarts) do
-            local quest = QuestieDB.GetQuest(v)
-            local frame = AceGUI:Create("InteractiveLabel")
-            frame:SetUserData("id", v)
-            frame:SetUserData("name", quest.name)
-            frame:SetCallback("OnClick", function() QuestieSearchResults:SetSearch("quest", v) end)
-            frame:SetCallback("OnEnter", _QuestieJourney.ShowJourneyTooltip)
-            frame:SetCallback("OnLeave", _QuestieJourney.HideJourneyTooltip)
-            frame:SetText(QuestieLib:GetColoredQuestName(quest.Id,  true, true))
+            if not AvailableQuests.IsProgressionOfferLocked or not AvailableQuests.IsProgressionOfferLocked(v) then
+                local quest = QuestieDB.GetQuest(v)
+                local frame = AceGUI:Create("InteractiveLabel")
+                frame:SetUserData("id", v)
+                frame:SetUserData("name", quest.name)
+                frame:SetCallback("OnClick", function() QuestieSearchResults:SetSearch("quest", v) end)
+                frame:SetCallback("OnEnter", _QuestieJourney.ShowJourneyTooltip)
+                frame:SetCallback("OnLeave", _QuestieJourney.HideJourneyTooltip)
+                frame:SetText(QuestieLib:GetColoredQuestName(quest.Id,  true, true))
 
-            startQuests[counter] = {
-                frame = frame,
-                quest = quest
-            }
-            startGroup:AddChild(frame)
-            counter = counter + 1
+                startQuests[counter] = {
+                    frame = frame,
+                    quest = quest
+                }
+                startGroup:AddChild(frame)
+                counter = counter + 1
+            end
         end
 
         if #startQuests == 0 then
@@ -594,7 +597,7 @@ function QuestieSearchResults:DrawResultTab(container, resultType)
     else
         return
     end
-    for k,_ in pairs(QuestieSearch.LastResult[resultType]) do
+    for k,_ in pairs(QuestieSearch:GetDisplayResults(resultType)) do
         local name = database(k, "name")
         if name then
             local complete = ''
@@ -703,7 +706,6 @@ function QuestieSearchResults:DrawSearchResultTab(searchGroup, searchType, query
         elseif searchType == BY_ID and (not useLast) then
             QuestieSearch:ByID(query)
         end
-        local results = QuestieSearch.LastResult;
         local resultTypes = {
             ["quest"] = "Quests",
             ["npc"] = "Mobs",
@@ -719,7 +721,7 @@ function QuestieSearchResults:DrawSearchResultTab(searchGroup, searchType, query
             item = 0
         }
         for type,_ in pairs(resultTypes) do
-            for _,_ in pairs(results[type]) do
+            for _,_ in pairs(QuestieSearch:GetDisplayResults(type)) do
                 resultCountTotal = resultCountTotal + 1
                 resultCounts[type] = resultCounts[type] + 1
             end

@@ -3,6 +3,7 @@ local QuestieSearch = QuestieLoader:CreateModule("QuestieSearch");
 
 ---@type QuestieDB
 local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
+local AvailableQuests = QuestieLoader:ImportModule("AvailableQuests")
 
 QuestieSearch.types = {"npc", "object", "item", "quest"}
 
@@ -159,5 +160,28 @@ function QuestieSearch:Search(rawQuery, searchType, queryType)
     end
 
     QuestieSearch.LastResult.query = rawQuery
+    QuestieSearch.LastResult.queryType = queryType
     return QuestieSearch.LastResult[searchType]
+end
+
+-- Presentation only: preserve raw results and re-evaluate on every draw.
+-- Exact ID or full-name lookups remain useful for deliberately inspected quests.
+function QuestieSearch:GetDisplayResults(resultType)
+    local last = QuestieSearch.LastResult
+    local raw = last[resultType] or {}
+    if resultType ~= "quest" or not AvailableQuests.IsProgressionOfferLocked then return raw end
+    local query = tostring(last.query or "")
+    local first, final = query:sub(1,1), query:sub(-1)
+    if #query>=2 and (first=='"' or first=="'") and first==final then query=query:sub(2,-2) end
+    local exactId = last.queryType=="int" and tonumber(query) or nil
+    local display={}
+    for id,value in pairs(raw) do
+        local keep = not AvailableQuests.IsProgressionOfferLocked(id) or id==exactId
+        if not keep and last.queryType=="chars" then
+            local name=QuestieDB.QueryQuestSingle(id,"name")
+            keep=type(name)=="string" and name:lower()==query:lower()
+        end
+        if keep then display[id]=value end
+    end
+    return display
 end

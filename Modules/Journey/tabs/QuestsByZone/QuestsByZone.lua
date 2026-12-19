@@ -5,6 +5,7 @@ _QuestieJourney.questsByZone = {}
 
 ---@type QuestieDB
 local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
+local AvailableQuests = QuestieLoader:ImportModule("AvailableQuests")
 ---@type QuestieLib
 local QuestieLib = QuestieLoader:ImportModule("QuestieLib")
 ---@type QuestieReputation
@@ -160,6 +161,7 @@ function _QuestieJourney.questsByZone:CollectZoneQuests(zoneId)
                 local preQuestGroup = queryResult[5]
                 local requiredMinRep = queryResult[6]
                 local requiredMaxRep = queryResult[7]
+                local ipLocked = AvailableQuests.IsProgressionOfferLocked and AvailableQuests.IsProgressionOfferLocked(questId)
 
                 -- Exclusive quests will never be available since another quests permanently blocks them.
                 -- Marking them as complete should be the most satisfying solution for user
@@ -182,7 +184,7 @@ function _QuestieJourney.questsByZone:CollectZoneQuests(zoneId)
                         tinsert(zoneTree[5].children, temp)
                         unobtainableQuestIds[questId] = true
                         unobtainableCounter = unobtainableCounter + 1
-                    else
+                    elseif not ipLocked then
                         tinsert(zoneTree[2].children, temp)
                         prequestMissingCounter = prequestMissingCounter + 1
                     end
@@ -199,11 +201,13 @@ function _QuestieJourney.questsByZone:CollectZoneQuests(zoneId)
                         end
                     end
 
-                    if not hasUnobtainablePreQuest then
+                    if not hasUnobtainablePreQuest and not ipLocked then
                         tinsert(zoneTree[2].children, temp)
                         prequestMissingCounter = prequestMissingCounter + 1
                     end
                 -- Repeatable quests
+                elseif ipLocked then
+                    -- Temporarily IP-locked: omit suggestions, never mark permanent or complete.
                 elseif QuestieDB.IsRepeatable(questId) then
                     tinsert(zoneTree[4].children, temp)
                     repeatableCounter = repeatableCounter + 1
