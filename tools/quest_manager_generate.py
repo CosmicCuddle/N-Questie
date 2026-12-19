@@ -56,11 +56,16 @@ def generate(records, drafts):
     ]
     return chr(10).join(lines)
 
-def save(path, records, drafts):
+def save(path, records, drafts, evidence_path=None):
     target = Path(path)
     if not target.name.lower().endswith(SUFFIX):
         raise ReviewError("Choose a .nqcandidate.lua file.")
-    payload = generate(records, drafts).encode("ascii")
+    content = generate(records, drafts)
+    if evidence_path is not None:
+        from quest_manager_effective_titles import verify_titles
+        digest = verify_titles(records, drafts, evidence_path)
+        content = "-- User-selected M0 evidence SHA256: " + digest + chr(10) + content
+    payload = content.encode("ascii")
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".nqcandidate-",

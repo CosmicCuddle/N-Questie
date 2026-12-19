@@ -332,8 +332,18 @@ class App:
         except ReviewError as error:
             self.status.set(str(error))
             return
+        evidence_path = filedialog.askopenfilename(parent=self.root, title="Choose effective 335 M0 validation log",
+                            filetypes=[("Validation logs", "*.log *.txt"), ("All files", "*.*")])
+        if not evidence_path:
+            return
+        try:
+            from quest_manager_effective_titles import verify_titles
+            verify_titles(self.records, self.drafts, evidence_path)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
         if not messagebox.askyesno("Generate review-only Lua candidate?",
-                "Title-only candidate, not an installable addon. Keep locally for review; do not add it to a TOC.",
+                "Title matches the selected M0 log; its provenance is not authenticated. Review only, not an installable addon.",
                 parent=self.root):
             return
         path = filedialog.asksaveasfilename(parent=self.root, defaultextension=candidate_generator.SUFFIX,
@@ -342,11 +352,11 @@ class App:
         if not path:
             return
         try:
-            candidate_generator.save(path, self.records, self.drafts)
+            candidate_generator.save(path, self.records, self.drafts, evidence_path)
         except ReviewError as error:
             self.status.set(str(error))
             return
-        self.status.set("Review-only Lua candidate saved. No registration, installation or generation approval.")
+        self.status.set("Review-only Lua candidate saved with selected M0 evidence hash. No registration or installation.")
 
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
