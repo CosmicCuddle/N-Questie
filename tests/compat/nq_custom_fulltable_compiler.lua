@@ -733,6 +733,7 @@ stub("MinimapIcon", {"Init"})
 stub("HBDHooks", {"Init"})
 stub("QuestieShutUp", {"ToggleFilters"})
 stub("ZoneDB", {"Initialize"})
+module("ZoneDB").zoneIDs = {ICECROWN=210} -- static waypoint preset dependency
 stub("Migration", {"Migrate"})
 stub("IsleOfQuelDanas", {"Initialize"})
 stub("QuestieProfessions", {"Init"})
