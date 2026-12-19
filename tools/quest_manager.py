@@ -83,6 +83,12 @@ class App:
         self.addon_restore_button = ttk.Button(backup_buttons, text="Recover addon folder", command=self.restore_addon)
         self.addon_restore_button.pack(side="left")
 
+        sv_buttons = ttk.Frame(panel)
+        sv_buttons.pack(fill="x", pady=(0, 8))
+        self.sv_backup_button = ttk.Button(sv_buttons, text="Back up SavedVariables", command=self.backup_sv)
+        self.sv_backup_button.pack(side="left")
+        self.sv_restore_button = ttk.Button(sv_buttons, text="Recover SavedVariables", command=self.restore_sv)
+        self.sv_restore_button.pack(side="left", padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
         panes = ttk.Panedwindow(panel, orient="vertical")
         panes.pack(fill="both", expand=True, pady=(8, 0))
@@ -243,6 +249,8 @@ class App:
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
         self.addon_restore_button.configure(state="disabled")
+        self.sv_backup_button.configure(state="disabled")
+        self.sv_restore_button.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
@@ -428,10 +436,11 @@ class App:
             return
         self.status.set("File recovered. Reopen drafts against matching source; candidates remain review-only.")
 
-    def addon_folder_operation(self, restoring):
+    def addon_folder_operation(self, restoring, savedvariables=False):
         if self.busy:
             return
-        source = filedialog.askdirectory(parent=self.root, title="Choose backup folder" if restoring else "Choose offline Questie-335 addon folder", mustexist=True)
+        title = "Choose backup folder" if restoring else ("Choose account or character SavedVariables folder" if savedvariables else "Choose offline Questie-335 addon folder")
+        source = filedialog.askdirectory(parent=self.root, title=title, mustexist=True)
         if not source:
             return
         parent = filedialog.askdirectory(parent=self.root, title="Choose offline destination parent (outside AddOns and WTF)", mustexist=True)
@@ -452,7 +461,8 @@ class App:
                 "Close WoW first. Use only a trusted local source. Copies may contain private custom data; no existing folder is replaced and nothing is installed.", parent=self.root):
             return
         def work():
-            count = addon_backup.restore(source, target) if restoring else addon_backup.create(source, target)
+            operation = addon_backup.restore if restoring else addon_backup.create
+            count = operation(source, target, savedvariables=savedvariables)
             return f"Offline folder copy completed: {count} files. No addon installation or existing file replacement."
         self.launch(work, folder_recovery=True)
 
@@ -461,6 +471,12 @@ class App:
 
     def restore_addon(self):
         self.addon_folder_operation(True)
+
+    def backup_sv(self):
+        self.addon_folder_operation(False, savedvariables=True)
+
+    def restore_sv(self):
+        self.addon_folder_operation(True, savedvariables=True)
 
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(
@@ -571,6 +587,8 @@ class App:
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
         self.addon_restore_button.configure(state="disabled" if self.busy else "normal")
+        self.sv_backup_button.configure(state="disabled" if self.busy else "normal")
+        self.sv_restore_button.configure(state="disabled" if self.busy else "normal")
         if selected:
             self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
         self.details.configure(state="normal")
