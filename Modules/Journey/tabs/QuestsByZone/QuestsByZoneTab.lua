@@ -22,11 +22,12 @@ local RESET = -1000
 local _CreateContinentDropdown, _CreateZoneDropdown
 local _HandleContinentSelection, _HandleZoneSelection
 
-local selectedContinentId
+local selectedContinentId, displayedZoneId
 local contDropdown, zoneDropdown, treegroup
 
 -- function that draws the Tab for Zone Quests
 function _QuestieJourney.questsByZone:DrawTab(container)
+    displayedZoneId=nil
     ---@class AceSimpleGroup
     treegroup = AceGUI:Create("SimpleGroup")
 
@@ -102,6 +103,7 @@ _CreateZoneDropdown = function()
         dropdown:SetList(zones, sortedZones)
         dropdown:SetValue(currentZoneId)
 
+        displayedZoneId=currentZoneId
         local zoneTree = _QuestieJourney.questsByZone:CollectZoneQuests(currentZoneId)
         _QuestieJourney.questsByZone:ManageTree(treegroup, zoneTree)
     elseif currentZoneId == RESET and zones then
@@ -117,9 +119,11 @@ _CreateZoneDropdown = function()
 end
 
 _HandleContinentSelection = function(key, _)
+    displayedZoneId=nil
     if (key.value == QuestieJourney.questCategoryKeys.CLASS) then
         local _, class, _ = UnitClass("player")
         local classKey = QuestieDB:GetZoneOrSortForClass(class)
+        displayedZoneId=classKey
         local zoneTree = _QuestieJourney.questsByZone:CollectZoneQuests(classKey)
         _QuestieJourney.questsByZone:ManageTree(treegroup, zoneTree)
         zoneDropdown.frame:Hide()
@@ -159,7 +163,16 @@ _HandleContinentSelection = function(key, _)
 end
 
 _HandleZoneSelection = function(key, _)
+    displayedZoneId=key.value
     local zoneTree = _QuestieJourney.questsByZone:CollectZoneQuests(key.value)
     _QuestieJourney.questsByZone:ManageTree(treegroup, zoneTree)
     _QuestieJourney.lastZoneSelection[2] = key.value
+end
+
+-- Journey checks visibility and active tab before calling this method.
+function _QuestieJourney.questsByZone:RefreshProgressionSuggestions()
+    if not treegroup or not displayedZoneId then return true end
+    local tree=self:CollectZoneQuests(displayedZoneId)
+    if tree then self:ManageTree(treegroup,tree) end
+    return true
 end

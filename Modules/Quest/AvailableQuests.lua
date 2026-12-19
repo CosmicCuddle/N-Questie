@@ -32,6 +32,7 @@ local QUESTS_PER_YIELD = 24
 --- Used to keep track of the active timer for CalculateAndDrawAll
 ---@type Ticker|nil
 local timer
+local callbackScan=false
 
 -- Keep track of all available quests to unload undoable when abandoning a quest
 local availableQuests = {}
@@ -59,7 +60,7 @@ end
 function AvailableQuests.RefreshProgressionOffers()
     if not QuestieCompat or not QuestieCompat.Is335 or not Questie.started then return false end
     local questModule = QuestieLoader:ImportModule("QuestieQuest")
-    if questModule._isResetting then return false end
+    if questModule._isResetting or callbackScan then return false end
     local inInstance, instanceType = IsInInstance()
     if inInstance and (instanceType == "raid" or instanceType == "pvp" or instanceType == "arena") then return false end
     local locked = {}
@@ -93,7 +94,11 @@ function AvailableQuests.CalculateAndDrawAll(callback)
     if timer then
         timer:Cancel()
     end
-    timer = ThreadLib.Thread(_CalculateAvailableQuests, 0, "Error in AvailableQuests.CalculateAndDrawAll", callback)
+    callbackScan=callback~=nil
+    timer = ThreadLib.Thread(_CalculateAvailableQuests, 0, "Error in AvailableQuests.CalculateAndDrawAll", callback and function()
+        callbackScan=false
+        callback()
+    end or nil)
 end
 
 --Draw a single available quest, it is used by the CalculateAndDrawAll function.

@@ -117,6 +117,7 @@ Modules\Libs\NQuestieProgressionService.lua
 Modules\Libs\NQuestieProgressionWire.lua
 Modules\Libs\NQuestieProgressionEvents.lua
 Modules\Libs\NQuestieProgressionBootstrap.lua
+Modules\Libs\NQuestieProgressionRefresh.lua
 Modules\Libs\QuestieSerializer.lua
 Modules\Libs\QuestieCombatQueue.lua
 Modules\Libs\RamerDouglasPeucker.lua

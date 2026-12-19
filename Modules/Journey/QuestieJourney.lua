@@ -124,6 +124,18 @@ function QuestieJourney:IsShown()
     return isWindowShown
 end
 
+-- Called only by the optional 335 progression refresh owner. Never rebuild
+-- My Journey or call into released child widgets on a hidden/other tab.
+function QuestieJourney:RefreshProgressionSuggestions()
+    if not isWindowShown or not QuestieJourneyFrame or not QuestieJourneyFrame.frame:IsShown() then return true end
+    if _QuestieJourney.lastOpenWindow == "zone" then
+        return _QuestieJourney.questsByZone:RefreshProgressionSuggestions()
+    elseif _QuestieJourney.lastOpenWindow == "search" then
+        return QuestieLoader:ImportModule("QuestieSearchResults"):RefreshProgressionSuggestions()
+    end
+    return true
+end
+
 function QuestieJourney:ToggleJourneyWindow()
     -- There are ways to toggle this function before the frame has been created
     if QuestieJourneyFrame then

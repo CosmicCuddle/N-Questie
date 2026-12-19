@@ -698,7 +698,9 @@ end
 
 -- Draw search results from advanced search tab
 local searchResultTabs
-function QuestieSearchResults:DrawSearchResultTab(searchGroup, searchType, query, useLast)
+local searchResultsVisible=false
+function QuestieSearchResults:DrawSearchResultTab(searchGroup, searchType, query, useLast, preferredTab)
+    searchResultsVisible=true
     if not searchResultTabs then
         searchGroup:ReleaseChildren();
         if searchType == BY_NAME and (not useLast) then
@@ -760,12 +762,23 @@ function QuestieSearchResults:DrawSearchResultTab(searchGroup, searchType, query
             },
         })
         searchResultTabs:SetCallback("OnGroupSelected", SelectTabGroup)
-        if _selected == 0 then searchResultTabs:SelectTab("quest"); end
+        if _selected == 0 then
+            local selected=preferredTab
+            if not selected or not resultCounts[selected] or resultCounts[selected]==0 then
+                selected="quest"
+                if preferredTab and resultCounts.quest==0 then
+                    for _,kind in ipairs({"npc","object","item"}) do
+                        if resultCounts[kind]>0 then selected=kind;break end
+                    end
+                end
+            end
+            searchResultTabs:SelectTab(selected)
+        end
         searchGroup:AddChild(searchResultTabs);
     else
         searchGroup:ReleaseChildren();
         searchResultTabs = nil;
-        self:DrawSearchResultTab(searchGroup, searchType, query, useLast);
+        self:DrawSearchResultTab(searchGroup, searchType, query, useLast, preferredTab);
     end
 end
 
@@ -775,6 +788,8 @@ local searchBox
 local searchGroup
 local searchButton
 function QuestieSearchResults:DrawSearchTab(container)
+    searchResultTabs=nil
+    searchResultsVisible=false
     -- Header
     local header = AceGUI:Create("Heading");
     header:SetText(l10n("Enter in your Search"));
@@ -795,6 +810,8 @@ function QuestieSearchResults:DrawSearchTab(container)
     typeDropdown:SetCallback("OnValueChanged", function(key, _)
         Questie.db.profile.searchType = key.value;
         searchGroup:ReleaseChildren();
+        searchResultTabs=nil
+        searchResultsVisible=false
         searchBox:HighlightText();
         searchBox:SetFocus();
     end)
@@ -833,6 +850,17 @@ function QuestieSearchResults:DrawSearchTab(container)
         local text = string.trim(searchBox:GetText(), " \n\r\t[]")
         QuestieSearchResults:DrawSearchResultTab(searchGroup, Questie.db.profile.searchType, text, true)
     end
+end
+
+-- Rebuild just the results pane from the last submitted query; do not
+-- change input text, focus, search preferences or standalone detail frames.
+function QuestieSearchResults:RefreshProgressionSuggestions()
+    if not searchGroup or not searchResultsVisible then return true end
+    local last=QuestieSearch.LastResult
+    if last.query=="" then return true end
+    local kind=last.queryType=="int" and BY_ID or BY_NAME
+    self:DrawSearchResultTab(searchGroup,kind,last.query,true,lastOpenSearch)
+    return true
 end
 
 function QuestieSearchResults:GetDetailFrame(detailType, id)

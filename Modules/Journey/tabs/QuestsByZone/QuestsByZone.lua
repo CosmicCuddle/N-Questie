@@ -205,16 +205,15 @@ function _QuestieJourney.questsByZone:CollectZoneQuests(zoneId)
                         tinsert(zoneTree[2].children, temp)
                         prequestMissingCounter = prequestMissingCounter + 1
                     end
-                -- Repeatable quests
-                elseif ipLocked then
-                    -- Temporarily IP-locked: omit suggestions, never mark permanent or complete.
-                elseif QuestieDB.IsRepeatable(questId) then
-                    tinsert(zoneTree[4].children, temp)
-                    repeatableCounter = repeatableCounter + 1
-                -- Available quests
-                else
-                    tinsert(zoneTree[1].children, temp)
-                    availableCounter = availableCounter + 1
+                -- Temporarily locked offers are omitted, not marked permanent or complete.
+                elseif not ipLocked then
+                    if QuestieDB.IsRepeatable(questId) then
+                        tinsert(zoneTree[4].children, temp)
+                        repeatableCounter = repeatableCounter + 1
+                    else
+                        tinsert(zoneTree[1].children, temp)
+                        availableCounter = availableCounter + 1
+                    end
                 end
             end
             temp = {}
