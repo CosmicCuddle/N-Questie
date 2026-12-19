@@ -212,6 +212,34 @@ do
     end
 end
 
+-- Stage 3 batch 01: preserve the independent 28-correction baseline.
+do
+    local toc = assert(io.open("Questie-335.toc", "r"))
+    local tocText = toc:read("*a")
+    toc:close()
+    if tocText:find("Compat\\NQuestieReviewedStage3Batch01Levels.lua", 1, true) then
+        local batch = {
+        [567] = {17, 28, 19, 28, "Stage 3 batch 01"},
+        [684] = {29, 39, 30, 39, "Stage 3 batch 01"},
+        [685] = {29, 40, 30, 40, "Stage 3 batch 01"},
+        [1102] = {23, 27, 29, 34, "Stage 3 batch 01"},
+        [2781] = {38, 46, 39, 46, "Stage 3 batch 01"},
+        [2875] = {38, 45, 40, 45, "Stage 3 batch 01"},
+        [3341] = {33, 37, 37, 42, "Stage 3 batch 01"},
+        [3636] = {32, 37, 39, 42, "Stage 3 batch 01"},
+        [5147] = {20, 29, 25, 29, "Stage 3 batch 01"},
+        [5501] = {29, 32, 33, 39, "Stage 3 batch 01"},
+        [7703] = {56, 60, 60, 60, "Stage 3 batch 01"},
+        [7861] = {44, 51, 46, 51, "Stage 3 batch 01"},
+        [7862] = {44, 51, 46, 51, "Stage 3 batch 01"},
+        }
+        for id, v in pairs(batch) do
+            assert(LEVEL_CORRECTIONS[id] == nil, "duplicate approved level quest "..id)
+            LEVEL_CORRECTIONS[id] = v
+        end
+    end
+end
+
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
 local ALLOWED = {

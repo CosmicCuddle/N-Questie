@@ -1,0 +1,36 @@
+-- N-Questie Stage 3, owner-approved correction batch 01 (19 Dec 2026).
+-- Only existing quest minimum/nominal levels; no other field changes.
+if not (QuestieCompat and QuestieCompat.Is335 and QuestieCompat.RegisterCorrection) then return end
+local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
+QuestieCompat.NQuestieReviewedLevelRevision = 1
+local verifiedLevels = {
+    [567] = {17, 28, 19, 28, "Dangerous!"},
+    [684] = {29, 39, 30, 39, "Wanted!  Marez Cowl"},
+    [685] = {29, 40, 30, 40, "Wanted!  Otto and Falconcrest"},
+    [1102] = {23, 27, 29, 34, "A Vengeful Fate"},
+    [2781] = {38, 46, 39, 46, "WANTED: Caliph Scorpidsting"},
+    [2875] = {38, 45, 40, 45, "WANTED: Andre Firebeard"},
+    [3341] = {33, 37, 37, 42, "Bring the End"},
+    [3636] = {32, 37, 39, 42, "Bring the Light"},
+    [5147] = {20, 29, 25, 29, "Wanted - Arnak Grimtotem"},
+    [5501] = {29, 32, 33, 39, "Bone Collector"},
+    [7703] = {56, 60, 60, 60, "Unfinished Gordok Business"},
+    [7861] = {44, 51, 46, 51, "Wanted: Vile Priestess Hexx and Her Minions"},
+    [7862] = {44, 51, 46, 51, "Job Opening: Guard Captain of Revantusk Village"},
+}
+QuestieCompat.RegisterCorrection("questData", function()
+    local keys, data = QuestieDB.questKeys, QuestieDB.questData
+    local changes = {}
+    if type(data) ~= "table" then return changes end
+    for id, v in pairs(verifiedLevels) do
+        local row = data[id]
+        if type(row) == "table" and row[keys.name] == v[5]
+            and row[keys.requiredLevel] == v[1] and row[keys.questLevel] == v[2] then
+            local fields = {}
+            if v[1] ~= v[3] then fields[keys.requiredLevel] = v[3] end
+            if v[2] ~= v[4] then fields[keys.questLevel] = v[4] end
+            if next(fields) then changes[id] = fields end
+        end
+    end
+    return changes
+end)

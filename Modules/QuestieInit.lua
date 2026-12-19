@@ -247,6 +247,10 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
     local needsCompile = (not dbIsCompiled) or (QuestieLib:GetAddonVersionString() ~= dbCompiledOnVersion) or (l10n:GetUILocale() ~= dbCompiledLang) or (Questie.db.global.dbCompiledExpansion ~= WOW_PROJECT_ID) or (Questie.db.global.nQuestieDataRevision ~= nQuestieRevision)
     local checkCache = QuestieCompat.Is335 and not Questie.IsSoD
     local cache = Questie.db.global
+    local levelRevision = QuestieCompat.NQuestieReviewedLevelRevision
+    if checkCache and cache.nQuestieReviewedLevelRevision ~= levelRevision then
+        needsCompile = true
+    end
     if checkCache and not needsCompile then
         local sizes = cache.nQuestieCacheSizes
         if type(sizes) ~= "table" then
@@ -278,6 +282,7 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
                 error("N-Questie: Compiled cache rebuild did not produce valid structure: "..tostring(sizes))
             end
             cache.nQuestieCacheSizes = sizes
+            cache.nQuestieReviewedLevelRevision = levelRevision
         end
         Questie.db.global.nQuestieDataRevision = nQuestieRevision
         dbCompiled = true

@@ -26,6 +26,7 @@ jobs:
           luac5.1 -p Compat/NQuestieReviewedQuestLevelCorrections.lua
           luac5.1 -p Compat/NQuestieReviewedEarlyQuestLevels.lua
           luac5.1 -p Compat/NQuestieReviewedClassicChainLevels.lua
+          luac5.1 -p Compat/NQuestieReviewedStage3Batch01Levels.lua
           luac5.1 -p Modules/QuestieInit.lua
       - name: Run custom-quest overlay regression
         run: lua5.1 tests/test_nquestie_overlay.lua
@@ -70,6 +71,8 @@ jobs:
         run: lua5.1 tests/test_nquestie_reviewed_early_quest_levels.lua
       - name: Test guarded Duskwood and Wetlands level corrections (synthetic data)
         run: lua5.1 tests/test_nquestie_reviewed_classic_chain_levels.lua
+      - name: Test Stage 3 batch 01 guarded level-only changes
+        run: lua5.1 tests/test_nquestie_stage3_batch01.lua
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)
@@ -91,6 +94,7 @@ jobs:
           grep -Fq 'Compat\NQuestieReviewedQuestLevelCorrections.lua' Questie-335.toc
           grep -Fq 'Compat\NQuestieReviewedEarlyQuestLevels.lua' Questie-335.toc
           grep -Fq 'Compat\NQuestieReviewedClassicChainLevels.lua' Questie-335.toc
+          grep -Fq 'Compat\NQuestieReviewedStage3Batch01Levels.lua' Questie-335.toc
           grep -Fq 'nQuestieDataRevision' Modules/QuestieInit.lua
       - name: Assemble PR-only WoW 3.3.5a addon package
         if: github.event_name == 'pull_request' && github.head_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.base_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.head_ref != 'dev/nq-custom-loader-safety-20261021' && github.base_ref != 'dev/nq-custom-loader-safety-20261021'
@@ -112,6 +116,7 @@ jobs:
           test -s qa-package/Questie-335/Compat/NQuestieReviewedQuestLevelCorrections.lua
           test -s qa-package/Questie-335/Compat/NQuestieReviewedEarlyQuestLevels.lua
           test -s qa-package/Questie-335/Compat/NQuestieReviewedClassicChainLevels.lua
+          test -s qa-package/Questie-335/Compat/NQuestieReviewedStage3Batch01Levels.lua
           echo "QA build only. Run in-game tests before merging or releasing." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload temporary N-Questie PR test build
         if: github.event_name == 'pull_request' && github.head_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.base_ref != 'dev/nquestie-fresh-start-2026-12-18' && github.head_ref != 'dev/nq-custom-loader-safety-20261021' && github.base_ref != 'dev/nq-custom-loader-safety-20261021'

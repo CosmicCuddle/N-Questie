@@ -881,4 +881,27 @@ stage()
 check("cache next attempt recovers failed rebuild", Questie.db.global.dbIsCompiled
     and Questie.db.global.nQuestieDataRevision==13)
 checkQueries("cache next attempt restores all four handles")
+local beforeLevel=sourceLoads
+QuestieCompat.NQuestieReviewedLevelRevision=1
+stage()
+check("cache level revision migrates independently", sourceLoads==beforeLevel+1
+    and Questie.db.global.nQuestieReviewedLevelRevision==1 and Questie.db.global.nQuestieDataRevision==13)
+checkSettings("cache level revision retains settings")
+stage()
+check("cache level revision warm reuse", sourceLoads==beforeLevel+1)
+QuestieCompat.NQuestieReviewedLevelRevision=2
+compiler.Compile=function()
+    Questie.db.global.questBin=nil
+    Questie.db.global.dbIsCompiled=true
+end
+local okLevel=pcall(stage)
+compiler.Compile=originalCompile
+check("cache failed level revision not advanced", not okLevel
+    and Questie.db.global.nQuestieReviewedLevelRevision==1 and not Questie.db.global.dbIsCompiled)
+stage()
+check("cache level revision retry", Questie.db.global.nQuestieReviewedLevelRevision==2 and Questie.db.global.dbIsCompiled)
+QuestieCompat.NQuestieReviewedLevelRevision=nil
+stage()
+check("cache level revision removal triggers rebuild", Questie.db.global.nQuestieReviewedLevelRevision==nil and Questie.db.global.dbIsCompiled)
+checkQueries("cache level revision removal restores all handles")
 print("CACHE_RECOVERY_SUMMARY checks="..checks.." structural recovery only; equal-length payload corruption and native client NOT tested")
