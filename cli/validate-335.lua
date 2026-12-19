@@ -1282,6 +1282,42 @@ local function run()
         for id, v in pairs(saved) do overrides[id] = v end
         print("[validate-335] compiled round trip: " .. compared .. " quest fields compared, " .. mismatches .. " mismatches")
         check(mismatches == 0, "compiled quest fields differ from the corrected source (" .. mismatches .. ")")
+        -- Public addon-side index only. No world export or player data is loaded.
+        -- Keep blacklist state independent of compiled record presence.
+        if os.getenv("NQ_STAGE3_PUBLIC_INDEX") == "1" and #failures == 0 then
+            local function emitRanges(label, ids)
+                table.sort(ids)
+                local ranges, first, last = {}, nil, nil
+                local function flush()
+                    if first then
+                        ranges[#ranges+1] = first == last and tostring(first) or (first.."-"..last)
+                    end
+                end
+                for _, id in ipairs(ids) do
+                    if last and id == last+1 then last = id
+                    else flush(); first, last = id, id end
+                end
+                flush()
+                print("NQ_STAGE3_INDEX "..label.." count="..#ids.." ranges="..#ranges)
+                for i = 1, #ranges, 80 do
+                    local chunk = {}
+                    for j = i, math.min(i+79,#ranges) do chunk[#chunk+1] = ranges[j] end
+                    print("NQ_STAGE3_RANGES "..label.." "..table.concat(chunk,","))
+                end
+                print("NQ_STAGE3_END "..label)
+            end
+            local ids, hidden, missing = {}, {}, {}
+            for id in pairs(QuestieDB.QuestPointers) do ids[#ids+1] = id end
+            for id, hide in pairs(QuestieCorrections.hiddenQuests) do
+                if hide then
+                    if QuestieDB.QuestPointers[id] then hidden[#hidden+1] = id
+                    else missing[#missing+1] = id end
+                end
+            end
+            emitRanges("compiled", ids)
+            emitRanges("static_hidden_present", hidden)
+            emitRanges("static_hidden_absent", missing)
+        end
     end
 
     if #failures > 0 then
