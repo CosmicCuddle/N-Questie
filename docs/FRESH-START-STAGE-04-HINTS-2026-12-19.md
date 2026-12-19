@@ -1,0 +1,3 @@
+# Session-bound change hints
+
+A server-origin NQIP1 H<TAB>token<TAB>character carries no stage value. Same reserved prefix, WHISPER/self identity and session token checks as replies. Only a correlated R verifies state. On valid H invalidate the stale snapshot; coalesce repeated hints and pending replies; earliest next query is two seconds after prior send, preserving server rate limit. Periodic 180s fallback, timeout/backoff and 360s expiry retained. No quest filters, settings or saved data changed. Actual server delivery and native event semantics remain unverified; no installation or release.

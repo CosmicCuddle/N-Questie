@@ -88,7 +88,9 @@ local function install(owner,api,newService,Wire)
             local message=Wire.Decode(prefix,body,distribution,sender,binding,c,r)
             -- Reserved prefix interception and native sender shape must be
             -- proved with the approved server adapter before live loading.
-            if message then service.Receive(message,true) end
+            if message then
+                if message.hint then service.Hint(message,true) else service.Receive(message,true) end
+            end
         end
     end)
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD","PLAYER_LOGOUT","CHAT_MSG_ADDON"}) do

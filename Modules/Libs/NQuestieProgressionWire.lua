@@ -29,6 +29,11 @@ function Wire.Decode(prefix,body,distribution,sender,binding,character,realm)
         or not name(character) or character~=binding.character or realm~=binding.realm
         or type(realm)~="string" or realm=="" or sender~=character
         or not token(binding.session) or type(body)~="string" or #body>160 then return nil end
+    local ht,hn=body:match("^H\t([0-9a-f]+)\t([^\t]+)$")
+    if ht then
+        if ht~=binding.session or hn~=character or not name(hn) then return nil end
+        return {version=1,session=ht,character=character,realm=realm,hint=true}
+    end
     local t,id,reported,raw,effective,limit,enabled=
         body:match("^R\t([0-9a-f]+)\t(%d+)\t([^\t]+)\t(%d+)\t(%d+)\t(%d+)\t([01])$")
     if not t or t~=binding.session or reported~=character or not name(reported)

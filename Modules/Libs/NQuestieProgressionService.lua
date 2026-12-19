@@ -11,6 +11,11 @@ local function new(clock,send)
     local service={}
     local identity,verified,pending,nextCheck,failures,serial,dirty=nil,nil,nil,nil,0,0,false
     local listeners={}
+    local lastSend
+    local function earliest(now)
+        -- Server limiter uses whole seconds and admits one query per 2s.
+        return math.max(now,lastSend and lastSend+2 or now)
+    end
     local function snapshot(now)
         if not identity or not verified or now-verified.at>=MAX_AGE then return nil end
         return {raw=verified.raw,effective=verified.effective,limit=verified.limit,
@@ -58,6 +63,7 @@ local function new(clock,send)
         identity={character=character,realm=realm,session=session}
         verified,pending=nil,nil
         failures,dirty=0,false
+        lastSend=nil
         nextCheck=clock()
         publish("session")
         return true
@@ -72,6 +78,7 @@ local function new(clock,send)
         local request={version=1,character=identity.character,realm=identity.realm,
             session=identity.session,request=serial}
         pending={request=serial,deadline=now+TIMEOUT}
+        lastSend=now
         local ok,sent=pcall(send,request)
         if (not ok or sent~=true) and pending and pending.request==serial then fail(now) end
     end
@@ -89,7 +96,7 @@ local function new(clock,send)
         if dirty then
             -- A hint during a pending query may postdate its snapshot. Query
             -- again instead of publishing that potentially obsolete answer.
-            dirty=false;nextCheck=now;return false
+            dirty=false;nextCheck=earliest(now);return false
         end
         local changed=not verified or verified.raw~=message.raw or verified.effective~=message.effective
             or verified.limit~=message.limit or verified.enabled~=message.enabled
@@ -101,7 +108,10 @@ local function new(clock,send)
     -- Push is only a prompt to reverify, never an authoritative stage value.
     function service.Hint(message,verifiedOrigin)
         if verifiedOrigin~=true or not matches(message) then return false end
-        if pending then dirty=true else nextCheck=clock() end
+        -- A known change invalidates the old snapshot immediately. Never publish
+        -- the hint as a stage, and do not violate the server query rate limit.
+        if verified then verified=nil;publish("hint") end
+        if pending then dirty=true else nextCheck=earliest(clock()) end
         return true
     end
     return service
