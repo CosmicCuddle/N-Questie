@@ -310,6 +310,12 @@ do
     end
 end
 
+local BOLVAR_MARKER=false
+do
+    local toc=assert(io.open("Questie-335.toc","r"))
+    local tocText=toc:read("*a");toc:close()
+    BOLVAR_MARKER=tocText:find("Compat\\NQuestieReviewedBolvarMarker.lua",1,true)~=nil
+end
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
 local ALLOWED = {
@@ -339,6 +345,12 @@ for db,rows in pairs(ONYXIA_RELATIONSHIPS) do
         local fields={};for k in pairs(spec.fields) do fields[k]=true end
         ALLOWED[db][id]=fields
     end
+end
+if BOLVAR_MARKER then
+    local fields=ALLOWED.npcData[1748] or {}
+    assert(not fields[7] and not fields[9],"overlapping Bolvar correction")
+    fields[7],fields[9]=true,true
+    ALLOWED.npcData[1748]=fields
 end
 
 -------------------------------------------------------------------------------
@@ -1307,6 +1319,13 @@ local function run()
         end
     end
     check(next(ONYXIA_RELATIONSHIPS)==nil or onyxiaCount==27,"Onyxia exact scope")
+    if BOLVAR_MARKER then
+        local old,new=snapshots.before.npcData[1748],QuestieDB.npcData[1748]
+        check(old and new and new[1]=="Highlord Bolvar Fordragon","Bolvar identity")
+        check(old and (old[7]==nil or old[7]==ser({})) and old[9]=="0","Bolvar original map fields")
+        check(new and ser(new[7])==ser({[1519]={{80.18,38.78}}}) and new[9]==1519,"Bolvar exact map fields")
+        print("[validate-335] Bolvar marker fields asserted: 2")
+    end
     print("[validate-335] Onyxia relationship fields asserted: "..onyxiaCount)
     print("[validate-335] raid prerequisites asserted: "..raidCount)
     print("[validate-335] level corrections asserted: " .. levelCount)
@@ -1418,6 +1437,15 @@ local function run()
                     check(hidden[id] and not QuestieDB.IsDoable(id),"Onyxia stays hidden "..id)
                 end
             end
+        end
+        if BOLVAR_MARKER then
+            local npc=QuestieDB.QueryNPCSingle
+            local spawns=npc(1748,"spawns")
+            local points=spawns and spawns[1519]
+            local p=points and points[1]
+            check(npc(1748,"zoneID")==1519,"compiled Bolvar zone")
+            check(spawns and next(spawns,1519)==nil and #points==1 and p and
+                math.abs(p[1]-80.18)<0.011 and math.abs(p[2]-38.78)<0.011,"compiled Bolvar exact marker within codec precision")
         end
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.
@@ -1569,6 +1597,10 @@ local function run()
                 print("NQ_ONYXIA_NPC "..id.."|"..hexName(npc(id,"name")).."|"..
                     list(npc(id,"questStarts")).."|"..list(npc(id,"questEnds")).."|"..count)
             end
+            local bolvarSpawns=QuestieDB.QueryNPCSingle(1748,"spawns") or {}
+            local bolvarPoint=bolvarSpawns[1519] and bolvarSpawns[1519][1]
+            print("NQ_BOLVAR_MAP "..tostring(QuestieDB.QueryNPCSingle(1748,"zoneID")).."|"..
+                (bolvarPoint and string.format("%.4f,%.4f",bolvarPoint[1],bolvarPoint[2]) or "-"))
             local item = QuestieDB.QueryItemSingle
             print("NQ_ONYXIA_ITEM 11446|"..hexName(item(11446,"name")).."|"..
                 scalar(item(11446,"startQuest")).."|"..list(item(11446,"npcDrops")).."|"..

@@ -94,6 +94,7 @@ Compat\NQuestieReviewedClassicChainLevels.lua
 Compat\NQuestieReviewedStage3Batch01Levels.lua
 Compat\NQuestieReviewedRaidPrerequisites.lua
 Compat\NQuestieReviewedOnyxiaRelationships.lua
+Compat\NQuestieReviewedBolvarMarker.lua
 
 # Compiler
 Database\compiler.lua
