@@ -11,6 +11,7 @@ from pymysql.constants import CLIENT
 from quest_manager_db import ConnectionInput, read_world, strict_driver_connection, ReviewError
 from quest_manager_review import QUEST_FIELDS, ADDON_FIELDS, LINKS
 from quest_manager_dependencies import SPAWN_FIELDS
+from quest_manager_loot import FIELDS as LOOT_FIELDS
 
 
 def require(condition, message):
@@ -53,11 +54,17 @@ def sql_fixture():
         table(name, ("id", "quest"), {"id": 7, "quest": 2001}
               if name in ("creature_queststarter", "gameobject_questender") else {})
     table("creature_template", ("entry", "name", "lootid"), {"entry": 7, "name": "NPC", "lootid": 12})
-    table("gameobject_template", ("entry", "name", "type"), {"entry": 7, "name": "Object", "type": 3})
+    table("gameobject_template", ("entry", "name", "type", "Data1"), {"entry": 7, "name": "Object", "type": 3, "Data1": 13})
     table("item_template", ("entry", "name", "startquest"), {"entry": 7, "name": "Item", "startquest": 2001})
     table("creature", SPAWN_FIELDS + ("id1", "id2", "id3"),
           dict(guid=22, id1=5, id2=7, map=0, position_x=100, phaseMask=1, spawnMask=1))
     table("gameobject", SPAWN_FIELDS + ("id",), dict(guid=22, id=7, map=0, position_y=200, phaseMask=1, spawnMask=1))
+    table("creature_loot_template", LOOT_FIELDS,
+          dict(Entry=12, Item=1, Reference=19, Chance=100, LootMode=1, MinCount=1, MaxCount=1))
+    table("reference_loot_template", LOOT_FIELDS,
+          dict(Entry=19, Item=7, Chance=100, LootMode=1, MinCount=1, MaxCount=1))
+    table("gameobject_loot_template", LOOT_FIELDS,
+          dict(Entry=13, Item=7, Chance=100, LootMode=1, MinCount=1, MaxCount=1))
     return "\n".join(out)
 
 
@@ -130,6 +137,11 @@ def main():
     require(deps["gameobject", 7]["spawns"][0]["coordinateStatus"] == "unconverted",
             "Unverified raw coordinate treated as converted")
     require({"type": "item", "id": 7} in rows[0]["relationships"]["starts"], "Item starter missing")
+    candidates = rows[0]["lootEvidence"][0]["candidates"]
+    require({(c["owner"]["type"], c["lootTemplate"]) for c in candidates} ==
+            {("npc", 12), ("gameobject", 13)}, "Direct/reference loot owner mismatch")
+    require(any(len(c["path"]) == 2 for c in candidates), "Reference path missing")
+    print("NQ_MANAGER_REAL_LOOT_PASS")
     print("NQ_MANAGER_REAL_TLS_READ_PASS")
     rejected(lambda: read_world(replace(profile, host="127.0.0.1"), [2001]), "connect")
     print("NQ_MANAGER_WRONG_HOST_REJECT_PASS")

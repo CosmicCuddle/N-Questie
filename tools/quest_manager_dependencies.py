@@ -5,9 +5,10 @@ Raw spawn evidence only. No assumed active spawn, kill semantics or map pin.
 import math
 from collections import defaultdict
 from quest_manager_review import MAX_ID, ReviewError
+from quest_manager_loot import discover, TABLES as LOOT_TABLES
 
 TABLES = frozenset(("creature_template", "creature", "gameobject_template",
-                    "gameobject", "item_template"))
+                    "gameobject", "item_template")) | LOOT_TABLES
 MAX_ENTITIES = 1000
 MAX_ROWS = 2000
 SPAWN_FIELDS = ("guid", "map", "position_x", "position_y", "position_z",
@@ -65,6 +66,31 @@ def collect(records, query):
         if link not in active[qid]["relationships"]["starts"]:
             active[qid]["relationships"]["starts"].append(link)
 
+    loot_items = defaultdict(set)
+    for qid, record in active.items():
+        for obj in record["objectives"]:
+            if obj["type"] == "item":
+                loot_items[qid].add(obj["id"])
+        for link in record["relationships"]["starts"]:
+            if link["type"] == "item":
+                loot_items[qid].add(link["id"])
+        for field in (f"ItemDrop{i}" for i in range(1, 5)):
+            entry = int(record["source"][field])
+            if entry:
+                loot_items[qid].add(entry)
+    loot = discover({i for ids in loot_items.values() for i in ids}, query)
+    for qid, ids in loot_items.items():
+        record = active[qid]
+        record["lootEvidence"] = []
+        for item in sorted(ids):
+            candidates = loot[item]
+            record["lootEvidence"].append({"item": item, "candidates": candidates,
+                                           "status": "Review required" if candidates else "Unverified"})
+            for candidate in candidates:
+                owner = candidate["owner"]
+                if owner:
+                    add(qid, owner["type"], owner["id"])
+
     entities = {}
     for kind, table, fields in (
         ("npc", "creature_template", ("entry", "name", "lootid")),
@@ -111,7 +137,7 @@ def collect(records, query):
         generic = "Entity names, item sources and spawn coordinates not yet collected."
         if generic in issues:
             issues.remove(generic)
-        issues.append("Item acquisition/loot sources, map conversion and active spawn availability remain unverified.")
+        issues.append("Loot candidates are static evidence only; conditions, group/rate, other acquisition methods, map conversion and active spawn availability remain unverified.")
         for kind, entry in sorted(per_quest[qid]):
             entity = entities.get((kind, entry))
             if entity is None:

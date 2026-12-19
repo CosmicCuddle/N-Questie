@@ -17,6 +17,8 @@ class DependencyTests(unittest.TestCase):
         calls = []
         def query(sql, params):
             calls.append((sql, params))
+            if "_loot_template" in sql:
+                return []
             if "FROM item_template" in sql and "startquest IN" in sql:
                 return [{"entry": 9, "name": "Starts quest", "startquest": 101}]
             if "FROM item_template" in sql:
