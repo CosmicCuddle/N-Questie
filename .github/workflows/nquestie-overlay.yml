@@ -131,6 +131,8 @@ jobs:
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)
         run: python3 tools/test_generate_custom_quests.py
+      - name: Verify full offline review ZIP assembly (synthetic quest data only)
+        run: timeout --signal=TERM --kill-after=5s 120s python3 tools/quest_manager_package_integration.py
       - name: Test private existing-quest level audit (synthetic data only)
         run: |
           python3 -m py_compile tools/audit_world_quest_levels.py

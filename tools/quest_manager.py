@@ -17,6 +17,7 @@ import quest_manager_addon_backup as addon_backup
 import quest_manager_objective_review as objective_review
 import quest_manager_master as master
 import quest_manager_ordinary as ordinary
+import quest_manager_package as review_package
 
 
 class App:
@@ -82,6 +83,10 @@ class App:
         ordinary_buttons.pack(fill="x", pady=(0, 8))
         self.ordinary_button = ttk.Button(ordinary_buttons, text="Generate ordinary quest candidates", command=self.generate_ordinary, state="disabled")
         self.ordinary_button.pack(side="left")
+        self.package_button = ttk.Button(ordinary_buttons, text="Build offline review ZIP", command=self.build_package, state="disabled")
+        self.package_button.pack(side="left", padx=8)
+        self.verify_package_button = ttk.Button(ordinary_buttons, text="Verify review ZIP", command=self.verify_package)
+        self.verify_package_button.pack(side="left")
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -261,6 +266,8 @@ class App:
         self.generate_button.configure(state="disabled")
         self.objective_review_button.configure(state="disabled")
         self.ordinary_button.configure(state="disabled")
+        self.package_button.configure(state="disabled")
+        self.verify_package_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -457,6 +464,37 @@ class App:
         def work():
             report = ordinary.save(target,self.records,self.drafts,evidence)
             return f"{len(report['records'])} inactive ordinary candidates saved. Loader/compiler, source and eligibility review still required."
+        self.launch(work,folder_recovery=True)
+
+    def build_package(self):
+        if self.busy or not self.records or len(self.drafts):
+            return
+        source = filedialog.askdirectory(parent=self.root, title="Select trusted offline Questie-335 baseline", mustexist=True)
+        if not source:
+            return
+        evidence = filedialog.askopenfilename(parent=self.root,title="Choose effective 335 M0 validation log",filetypes=[("Validation logs","*.log *.txt"),("All files","*.*")])
+        if not evidence:
+            return
+        if not messagebox.askyesno("Build private review archive?",
+                "This includes the complete selected addon copy and inactive quest candidates. Keep it private. It is NOT an installable update; no compiler or gameplay approval is implied.",parent=self.root):
+            return
+        target = filedialog.asksaveasfilename(parent=self.root,defaultextension=review_package.SUFFIX,initialfile="quest-review.nqreview.zip",filetypes=[("Private review archive","*.nqreview.zip")])
+        if not target:
+            return
+        def work():
+            result=review_package.build(source,target,self.records,self.drafts,evidence)
+            return f"Review ZIP verified: {result['baselineFiles']} unchanged baseline files. Candidate data remains inactive."
+        self.launch(work,folder_recovery=True)
+
+    def verify_package(self):
+        if self.busy:
+            return
+        path=filedialog.askopenfilename(parent=self.root,title="Choose offline review ZIP",filetypes=[("Review archive","*.nqreview.zip")])
+        if not path:
+            return
+        def work():
+            result=review_package.verify(path)
+            return f"Review ZIP integrity verified: {result['files']} files. This is not authenticity or installation approval."
         self.launch(work,folder_recovery=True)
 
     def backup_file(self):
@@ -698,6 +736,8 @@ class App:
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.objective_review_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.ordinary_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
+        self.package_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
+        self.verify_package_button.configure(state="disabled" if self.busy else "normal")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
