@@ -699,3 +699,151 @@ print("FULLTABLE_SUMMARY checks=" .. checks .. " quests=" .. questCount
     .. " literal_nil_name=Lua nil control_name=\"Synthetic control name\""
     .. " field_order_matches_indexed=true yields_debug=" .. yieldsDebug
     .. " yields_stepped=" .. yieldsStepped)
+
+-- Cache recovery characterization. Run real Stage 1, compiler, stream and
+-- QuestieDB initialization with invented data and mocked WoW UI/services.
+-- Matching metadata is deliberately retained in the damaged-cache cases.
+-- Known defects are reported as observations, NOT as recovery acceptance.
+local function noop() end
+local function module(name) return QuestieLoader:ImportModule(name) end
+local function stub(name, methods)
+    for _, method in ipairs(methods) do module(name)[method] = noop end
+end
+QuestieCompat.C_QuestLog = {}
+QuestieCompat.WOW_PROJECT_CLASSIC = 1
+Questie.SetIcons = noop
+Questie.db.profile.debugEnabled = false
+GetLocale = function() return "enUS" end
+GetTime = function() return 1 end
+UnitClass = function() return "Warrior" end
+StaticPopupDialogs = {}
+local reloads = 0
+ReloadUI = function() reloads = reloads + 1 end
+local locale = module("l10n")
+setmetatable(locale, {__call=function(_, value) return value end})
+locale.SetUILocale = noop
+locale.GetUILocale = GetLocale
+locale.Initialize = noop
+module("QuestieLib").GetAddonVersionString = function() return "synthetic-version" end
+module("QuestieLib").TableMemoizeFunction = function(_, fn) return fn end
+stub("QuestiePlayer", {"HasRequiredRace", "HasRequiredClass"})
+stub("ThreadLib", {"ThreadSimple"})
+stub("MinimapIcon", {"Init"})
+stub("HBDHooks", {"Init"})
+stub("QuestieShutUp", {"ToggleFilters"})
+stub("ZoneDB", {"Initialize"})
+stub("Migration", {"Migrate"})
+stub("IsleOfQuelDanas", {"Initialize"})
+stub("QuestieProfessions", {"Init"})
+stub("QuestXP", {"Init"})
+stub("QuestieCorrections", {"Initialize", "MinimalInit", "PreCompile"})
+module("QuestieCorrections").hiddenQuests = {}
+stub("Townsfolk", {"Initialize", "BuildCharacterTownsfolk"})
+stub("Tutorial", {"Initialize"})
+stub("Cleanup", {"Run"})
+module("QuestieQuest").private = {}
+module("QuestieInit").private = {}
+assert(loadfile("Database/QuestieDB.lua"))()
+assert(loadfile("Database/npcDB.lua"))()
+assert(loadfile("Database/objectDB.lua"))()
+assert(loadfile("Database/itemDB.lua"))()
+assert(loadfile("Modules/QuestieInit.lua"))()
+db.private.DeleteGatheringNodes = noop
+local init = module("QuestieInit")
+local fixtureId = 920001
+local names = {npc="Synthetic recovery NPC", obj="Synthetic recovery object",
+    item="Synthetic recovery item", quest="Synthetic recovery quest"}
+local sourceLoads = 0
+init.LoadBaseDB = function()
+    sourceLoads = sourceLoads + 1
+    db.npcData = {[fixtureId]={[db.npcKeys.name]=names.npc}}
+    db.objectData = {[fixtureId]={[db.objectKeys.name]=names.obj}}
+    db.itemData = {[fixtureId]={[db.itemKeys.name]=names.item}}
+    db.questData = {[fixtureId]={[db.questKeys.name]=names.quest,
+        [db.questKeys.requiredLevel]=12, [db.questKeys.questLevel]=16,
+        [db.questKeys.objectives]={[3]={{fixtureId}}}}}
+end
+local account = {debugEnabled=false, enableObjectives=true, sentinel="keep profile"}
+local character = {hidden={[fixtureId]=true}, sentinel="keep character"}
+Questie.db = {global={sentinel="keep global"}, profile=account, char=character}
+NQuestieCustomQuestData = {revision=11}
+local function stage()
+    compiler._isCompiling = nil -- simulate a fresh UI session, not a repeat login event
+    return drive(init.Stages[1])
+end
+local function checkSettings(label)
+    check(label, Questie.db.profile == account and Questie.db.char == character
+        and account.enableObjectives and account.sentinel == "keep profile"
+        and character.hidden[fixtureId] and character.sentinel == "keep character"
+        and Questie.db.global.sentinel == "keep global")
+end
+local function checkQueries(label)
+    check(label, db.QueryNPCSingle(fixtureId,"name")==names.npc
+        and db.QueryObjectSingle(fixtureId,"name")==names.obj
+        and db.QueryItemSingle(fixtureId,"name")==names.item
+        and db.QueryQuestSingle(fixtureId,"name")==names.quest
+        and db.QueryQuestSingle(fixtureId,"objectives")[3][1][1]==fixtureId)
+end
+stage()
+check("cache initial compile marks revision and count", sourceLoads==1
+    and Questie.db.global.dbIsCompiled and Questie.db.global.nQuestieDataRevision==11
+    and Questie.db.global.dbCompiledCount==1)
+checkQueries("cache all four real database handles reopen after compile")
+checkSettings("cache initial rebuild keeps unrelated account and character data")
+stage()
+check("cache matching metadata reuses compiled data", sourceLoads==1
+    and Questie.db.global.dbCompiledCount==1)
+checkQueries("cache warm startup reopens all four handles")
+NQuestieCustomQuestData.revision=12
+stage()
+check("cache revision change recompiles once", sourceLoads==2
+    and Questie.db.global.nQuestieDataRevision==12 and Questie.db.global.dbCompiledCount==2)
+checkSettings("cache revision rebuild retains settings")
+local good = {}
+for k,v in pairs(Questie.db.global) do good[k]=v end
+local function restore()
+    Questie.db.global={}
+    for k,v in pairs(good) do Questie.db.global[k]=v end
+end
+local function damaged(label, mutate, query)
+    restore()
+    local before = sourceLoads
+    mutate(Questie.db.global)
+    local ok, err = pcall(stage)
+    local queryOK, result
+    if ok then queryOK, result = pcall(query) end
+    check("cache known gap: "..label.." bypasses metadata rebuild", sourceLoads==before)
+    check("cache known gap: "..label.." fails startup or returns wrong/unreadable result",
+        not ok or not queryOK or result~=names.quest)
+    print("CACHE_OBSERVATION "..label.." startup="..tostring(ok)
+        .." queryOK="..tostring(queryOK).." result="..tostring(result)
+        .." error="..tostring(err))
+    checkSettings("cache "..label.." preserves synthetic preferences")
+end
+local function questName() return db.QueryQuestSingle(fixtureId,"name") end
+damaged("missing pointer string", function(g) g.questPtrs=nil end, questName)
+damaged("empty pointer map", function(g) g.questPtrs=string.char(0,0) end, questName)
+damaged("truncated pointer map", function(g) g.questPtrs=g.questPtrs:sub(1,4) end, questName)
+damaged("missing binary string", function(g) g.questBin=nil end, questName)
+damaged("out of bounds pointer", function(g)
+    g.questPtrs=g.questPtrs:sub(1,5)..string.char(255,255,255)
+end, questName)
+-- Recovery through the actual popup callback, after a deliberately damaged
+-- cache reached the query stage. This does NOT assert automatic popup display.
+restore()
+Questie.db.global.questPtrs=string.char(0,0)
+stage()
+check("cache empty map loses quest lookup before manual recovery", questName()==nil)
+StaticPopupDialogs.QUESTIE_DATABASE_ERROR.OnAccept()
+check("cache real recovery callback invalidates flag and requests reload",
+    Questie.db.global.dbIsCompiled==false and reloads==1)
+local beforeRecovery=sourceLoads
+stage()
+check("cache next startup recompiles once after recovery callback",
+    sourceLoads==beforeRecovery+1 and Questie.db.global.dbIsCompiled)
+checkQueries("cache manual recovery restores all four real query handles")
+checkSettings("cache manual recovery retains synthetic profile and character")
+stage()
+check("cache post-recovery matching metadata does not recompile again", sourceLoads==beforeRecovery+1)
+checkQueries("cache post-recovery warm reload still queries correctly")
+print("CACHE_CHARACTERIZATION_COMPLETE checks="..checks.." automatic corruption recovery NOT accepted; native client NOT tested")
