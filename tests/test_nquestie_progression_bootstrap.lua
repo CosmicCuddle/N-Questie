@@ -51,12 +51,12 @@ check(#sent==1 and sent[1][1]=="NQIP1" and sent[1][3]=="WHISPER","actual legacy 
 local p,b,d,s=unpack(sent[1])
 f.scripts.OnEvent(f,"CHAT_MSG_ADDON",p,b,d,s)
 check(not service.GetState(),"disabled server echo not authority")
-local token,id=b:match("^Q\t([0-9a-f]+)\t(%d+)$")
-local response="R\t"..token.."\t"..id.."\tTest\t0\t0\t0\t1"
+local token,id=b:match("^Q2\t([0-9a-f]+)\t(%d+)$")
+local response="R2\t"..token.."\t"..id.."\tTest\t0\t0\t0\t1\t0"
 f.scripts.OnEvent(f,"CHAT_MSG_ADDON",p,response,d,"Other")
 check(not service.GetState(),"foreign rejected")
 f.scripts.OnEvent(f,"CHAT_MSG_ADDON",p,response,d,s)
-check(service.GetState().raw==0 and service.GetState().enabled,"actual shared verified zero")
+check(service.GetState().raw==0 and service.GetState().enabled and service.GetState().rewardMask==0,"actual shared verified zero")
 check(notices==2,"session and verification notices")
 local state=service.GetState();state.raw=18
 check(service.GetState().raw==0,"no mutable shared state")
@@ -77,9 +77,9 @@ now=3;f.scripts.OnUpdate(f,0.25)
 check(#sent==2 and sent[2][2]:match("\t2$"),"one correlated refresh")
 f.scripts.OnEvent(f,"CHAT_MSG_ADDON",p,response,d,s)
 check(service.GetState()==nil,"prior response cannot restore old state")
-local fresh="R\t"..token.."\t2\tTest\t13\t12\t7\t1"
+local fresh="R2\t"..token.."\t2\tTest\t13\t12\t7\t1\t36"
 f.scripts.OnEvent(f,"CHAT_MSG_ADDON",p,fresh,d,s)
-check(service.GetState().effective==12,"new verified state after hint")
+check(service.GetState().effective==12 and service.GetState().rewardMask==36,"new verified state after hint")
 f.scripts.OnEvent(f,"PLAYER_LOGOUT")
 check(not service.GetState() and next(f.events)==nil,"teardown")
 print("STAGE4_BOOTSTRAP_PASS checks="..checks)

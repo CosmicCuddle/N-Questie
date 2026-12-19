@@ -1,7 +1,7 @@
 -- Isolated legacy client event owner. Factory is registered by the development 335 TOC.
 -- Caller supplies a single owner table and actual legacy APIs only after native review.
 -- No settings, chat commands, quest filters or Companion dependencies.
-local function install(owner,api,newService,Wire)
+local function install(owner,api,newService,Wire,wantRewards)
     if owner.progressionEvents then return owner.progressionEvents end
     local binding,world,closed=nil,false,false
     local listeners={}
@@ -27,7 +27,7 @@ local function install(owner,api,newService,Wire)
         -- Legacy SendAddonMessage returns no value on success.
         local ok,result=pcall(api.SendAddonMessage,prefix,body,"WHISPER",c)
         return ok and result~=false
-    end)
+    end,wantRewards)
     local public={}
     function public.GetState()
         local c,r=identity()

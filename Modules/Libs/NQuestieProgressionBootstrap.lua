@@ -19,4 +19,6 @@ local new=QuestieLoader:ImportModule("NQuestieProgressionServiceFactory").New
 local wire=QuestieLoader:ImportModule("NQuestieProgressionWireFactory").Codec
 local install=QuestieLoader:ImportModule("NQuestieProgressionEventsFactory").Install
 if type(new)~="function" or type(wire)~="table" or type(install)~="function" then return end
-public=install(module.private,api,new,wire)
+-- Fresh development candidate pairs with the extended adapter. Older Q/R
+-- remains supported by the factories but cannot establish reward evidence.
+public=install(module.private,api,new,wire,true)

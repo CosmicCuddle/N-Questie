@@ -14,7 +14,8 @@ local function validState(s)
 end
 local function validRule(r)
     return type(r)=="table" and r.reviewed==true and type(r.source)=="string" and #r.source>0
-        and (r.kind=="passed" or r.kind=="before") and stage(r.stage) and r.stage>0
+        and (((r.kind=="passed" or r.kind=="before") and stage(r.stage) and r.stage>0)
+            or (r.kind=="rewarded" and id(r.rewardQuest) and r.rewardQuest>=66001 and r.rewardQuest<=66018))
 end
 local function new(rows)
     -- Validate the entire batch before use; duplicate IDs or ambiguous data
@@ -26,7 +27,7 @@ local function new(rows)
         if not id(k) or type(r)~="table" or not id(r.quest) or not validRule(r)
             or rules[r.quest] then return nil,"invalid or duplicate rule" end
         count=count+1
-        rules[r.quest]={kind=r.kind,stage=r.stage,source=r.source}
+        rules[r.quest]={kind=r.kind,stage=r.stage,rewardQuest=r.rewardQuest,source=r.source}
     end
     if count~=#rows then return nil,"sparse catalogue" end
     for i=1,count do if not rows[i] then return nil,"sparse catalogue" end end
@@ -43,6 +44,16 @@ local function new(rows)
         -- Pinned IP hasPassedProgression uses enabled, configured limit
         -- and effective stage. isBeforeProgression uses effective only.
         -- Disabled IP is intentionally unknown for display, not a new gate.
+        if r.kind=="rewarded" then
+            local mask=state.rewardMask
+            if type(mask)~="number" or mask<0 or mask>262143 or mask~=math.floor(mask) then
+                return "unknown","reward-evidence-unavailable"
+            end
+            if math.floor(mask/2^(r.rewardQuest-66001))%2==0 then
+                return "locked","required-reward-missing"
+            end
+            return "not-blocked","reward-predicate-passed"
+        end
         if r.kind=="passed" then
             if state.limit~=0 and r.stage>state.limit then return "locked","configured-cap" end
             if state.effective<r.stage then return "locked","future-stage" end

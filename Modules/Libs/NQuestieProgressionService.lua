@@ -6,7 +6,7 @@ local INTERVAL, TIMEOUT, MAX_AGE = 180, 10, 360
 local RETRY = {30,60,180}
 local function stage(v) return type(v)=="number" and v>=0 and v<=18 and v==math.floor(v) end
 local function nonempty(v) return type(v)=="string" and #v>0 end
-local function new(clock,send)
+local function new(clock,send,wantRewards)
     assert(type(clock)=="function" and type(send)=="function")
     local service={}
     local identity,verified,pending,nextCheck,failures,serial,dirty=nil,nil,nil,nil,0,0,false
@@ -19,7 +19,7 @@ local function new(clock,send)
     local function snapshot(now)
         if not identity or not verified or now-verified.at>=MAX_AGE then return nil end
         return {raw=verified.raw,effective=verified.effective,limit=verified.limit,
-            enabled=verified.enabled,age=now-verified.at,character=identity.character,realm=identity.realm}
+            enabled=verified.enabled,rewardMask=verified.rewardMask,age=now-verified.at,character=identity.character,realm=identity.realm}
     end
     local function publish(reason)
         for i=1,#listeners do pcall(listeners[i],snapshot(clock()),reason) end
@@ -76,7 +76,7 @@ local function new(clock,send)
         if pending or now<nextCheck then return end
         serial=serial+1
         local request={version=1,character=identity.character,realm=identity.realm,
-            session=identity.session,request=serial}
+            session=identity.session,request=serial,rewardEvidence=wantRewards==true}
         pending={request=serial,deadline=now+TIMEOUT}
         lastSend=now
         local ok,sent=pcall(send,request)
@@ -92,6 +92,10 @@ local function new(clock,send)
         if now>=pending.deadline then fail(now);return false end
         if not stage(message.raw) or not stage(message.effective) or message.effective>message.raw
             or not stage(message.limit) or type(message.enabled)~="boolean" then return false end
+        local mask=message.rewardMask
+        if wantRewards==true then
+            if type(mask)~="number" or mask<0 or mask>262143 or mask~=math.floor(mask) then return false end
+        elseif mask~=nil then return false end
         pending=nil
         if dirty then
             -- A hint during a pending query may postdate its snapshot. Query
@@ -99,8 +103,8 @@ local function new(clock,send)
             dirty=false;nextCheck=earliest(now);return false
         end
         local changed=not verified or verified.raw~=message.raw or verified.effective~=message.effective
-            or verified.limit~=message.limit or verified.enabled~=message.enabled
-        verified={raw=message.raw,effective=message.effective,limit=message.limit,enabled=message.enabled,at=now}
+            or verified.limit~=message.limit or verified.enabled~=message.enabled or verified.rewardMask~=mask
+        verified={raw=message.raw,effective=message.effective,limit=message.limit,enabled=message.enabled,rewardMask=mask,at=now}
         failures=0;nextCheck=now+INTERVAL
         if changed then publish("verified") end
         return true

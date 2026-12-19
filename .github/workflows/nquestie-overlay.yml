@@ -111,6 +111,10 @@ jobs:
         run: |
           luac5.1 -p Modules/Libs/NQuestieProgressionRefresh.lua
           lua5.1 tests/test_nquestie_progression_refresh_bridge.lua
+      - name: Test exact rewarded quest evidence and dormant twelve-quest pilot
+        run: |
+          lua5.1 tests/test_nquestie_progression_reward_pilot.lua
+          ! grep -Fq 'NQuestieProgressionRewardPilot.lua' Questie-335.toc
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)

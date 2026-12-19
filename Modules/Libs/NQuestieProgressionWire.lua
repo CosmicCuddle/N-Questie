@@ -20,7 +20,7 @@ end
 function Wire.Encode(q)
     if type(q)~="table" or q.version~=1 or not token(q.session) or not request(q.request)
         or not name(q.character) or type(q.realm)~="string" or q.realm=="" then return nil end
-    return Wire.Prefix, "Q\t"..q.session.."\t"..string.format("%.0f",q.request)
+    return Wire.Prefix, (q.rewardEvidence==true and "Q2\t" or "Q\t")..q.session.."\t"..string.format("%.0f",q.request)
 end
 -- The client realm is a session binding, never a server-asserted string.
 -- Require an unchanged local identity and exact server-reported name.
@@ -34,15 +34,23 @@ function Wire.Decode(prefix,body,distribution,sender,binding,character,realm)
         if ht~=binding.session or hn~=character or not name(hn) then return nil end
         return {version=1,session=ht,character=character,realm=realm,hint=true}
     end
-    local t,id,reported,raw,effective,limit,enabled=
-        body:match("^R\t([0-9a-f]+)\t(%d+)\t([^\t]+)\t(%d+)\t(%d+)\t(%d+)\t([01])$")
+    local t,id,reported,raw,effective,limit,enabled,mask=
+        body:match("^R2\t([0-9a-f]+)\t(%d+)\t([^\t]+)\t(%d+)\t(%d+)\t(%d+)\t([01])\t(%d+)$")
+    if t then
+        if #mask>6 or (#mask>1 and mask:sub(1,1)=="0") then return nil end
+        mask=tonumber(mask)
+        if not mask or mask>262143 then return nil end
+    else
+        t,id,reported,raw,effective,limit,enabled=
+            body:match("^R\t([0-9a-f]+)\t(%d+)\t([^\t]+)\t(%d+)\t(%d+)\t(%d+)\t([01])$")
+    end
     if not t or t~=binding.session or reported~=character or not name(reported)
         or #id>10 or id:sub(1,1)=="0" then return nil end
     id=tonumber(id)
     raw,effective,limit=stage(raw),stage(effective),stage(limit)
     if not request(id) or raw==nil or effective==nil or limit==nil or effective>raw then return nil end
     return {version=1,session=t,request=id,character=character,realm=realm,
-        raw=raw,effective=effective,limit=limit,enabled=enabled=="1"}
+        raw=raw,effective=effective,limit=limit,enabled=enabled=="1",rewardMask=mask}
 end
 if QuestieLoader then QuestieLoader:CreateModule("NQuestieProgressionWireFactory").Codec=Wire end
 return Wire
