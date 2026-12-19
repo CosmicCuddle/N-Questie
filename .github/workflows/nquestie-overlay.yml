@@ -80,6 +80,8 @@ jobs:
         run: lua5.1 tests/test_nquestie_raid_prerequisites.lua
       - name: Test guarded Onyxia relationship batch 01
         run: lua5.1 tests/test_nquestie_onyxia_relationships.lua
+      - name: Test verified restored quest relationships
+        run: lua5.1 tests/test_nquestie_restored_relationships.lua
       - name: Test guarded Bolvar marker batch 01
         run: lua5.1 tests/test_nquestie_bolvar_marker.lua
       - name: Test isolated Stage 4 progression service (Lua 5.1)

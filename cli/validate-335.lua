@@ -316,6 +316,12 @@ do
     local tocText=toc:read("*a");toc:close()
     BOLVAR_MARKER=tocText:find("Compat\\NQuestieReviewedBolvarMarker.lua",1,true)~=nil
 end
+local RESTORED_RELATIONSHIPS=false
+do
+    local f=assert(io.open("Questie-335.toc","r"))
+    RESTORED_RELATIONSHIPS=f:read("*a"):find("Compat\\NQuestieReviewedRestoredRelationships.lua",1,true)~=nil
+    f:close()
+end
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
 local ALLOWED = {
@@ -328,6 +334,12 @@ local ALLOWED = {
     objectData = { [2013] = "*" },
     itemData = { [160] = "*", [161] = "*", [162] = "*", [166] = "*", [167] = "*" },
 }
+if RESTORED_RELATIONSHIPS then
+    ALLOWED.questData[7181]={[QK.startedBy]=true,[QK.specialFlags]=true}
+    ALLOWED.questData[7202]={[QK.startedBy]=true,[QK.specialFlags]=true}
+    ALLOWED.questData[9681]={[QK.startedBy]=true}
+    for _,id in ipairs({13840,13841,17718}) do ALLOWED.npcData[id]={[10]=true} end
+end
 -- Allow-list only the level fields that actually change.
 for id, v in pairs(LEVEL_CORRECTIONS) do
     local f = {}
@@ -1326,6 +1338,19 @@ local function run()
         check(new and ser(new[7])==ser({[1519]={{80.18,38.78}}}) and new[9]==1519,"Bolvar exact map fields")
         print("[validate-335] Bolvar marker fields asserted: 2")
     end
+    if RESTORED_RELATIONSHIPS then
+        for id,npc in pairs({[7181]=13840,[7202]=13841,[9681]=17717}) do
+            local row=QuestieDB.questData[id]
+            check(row and ser(row[QK.startedBy])==ser({{npc}}),"restored exact starter "..id)
+            if id~=9681 then check(row and row[QK.specialFlags]==0,"restored nonrepeatable "..id) end
+        end
+        for id,npc in pairs({[7181]=13840,[7202]=13841,[9681]=17718}) do
+            local row=QuestieDB.npcData[npc]
+            local found=false
+            for _,v in ipairs(row and row[10] or {}) do if v==id then found=true end end
+            check(found==(id~=9681),"restored reverse relation "..id)
+        end
+    end
     print("[validate-335] Onyxia relationship fields asserted: "..onyxiaCount)
     print("[validate-335] raid prerequisites asserted: "..raidCount)
     print("[validate-335] level corrections asserted: " .. levelCount)
@@ -1446,6 +1471,18 @@ local function run()
             check(npc(1748,"zoneID")==1519,"compiled Bolvar zone")
             check(spawns and next(spawns,1519)==nil and #points==1 and p and
                 math.abs(p[1]-80.18)<0.011 and math.abs(p[2]-38.78)<0.011,"compiled Bolvar exact marker within codec precision")
+        end
+        if RESTORED_RELATIONSHIPS then
+            for id,npc in pairs({[7181]=13840,[7202]=13841,[9681]=17717}) do
+                check(ser(normalize(Q(id,"startedBy")))==ser({{npc}}),"compiled restored starter "..id)
+                if id~=9681 then check(Q(id,"specialFlags")==0 or Q(id,"specialFlags")==nil,"compiled nonrepeatable "..id) end
+            end
+            for id,npc in pairs({[7181]=13840,[7202]=13841,[9681]=17718}) do
+                local found=false
+                for _,v in ipairs(QuestieDB.QueryNPCSingle(npc,"questStarts") or {}) do if v==id then found=true end end
+                check(found==(id~=9681),"compiled restored reverse relation "..id)
+            end
+            check(hidden[7381] and hidden[7382],"Korrak blacklist preserved")
         end
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.
