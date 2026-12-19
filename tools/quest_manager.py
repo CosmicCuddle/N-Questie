@@ -7,6 +7,7 @@ from tkinter import ttk, filedialog
 
 from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
 from quest_manager_db import ConnectionInput, read_world
+from quest_manager_coordinates import attach as attach_map_evidence
 
 
 class App:
@@ -122,8 +123,17 @@ class App:
                         values["ca"].delete(0, "end")
                         values["ca"].insert(0, path)
                 ttk.Button(dialog, text="Browse", command=browse_ca).grid(row=row, column=2, padx=6)
+        ttk.Label(dialog, text="Local WorldMapArea.dbc (optional)").grid(row=6, column=0, padx=12, pady=6, sticky="w")
+        dbc = ttk.Entry(dialog, width=42)
+        dbc.grid(row=6, column=1, padx=12, pady=6, sticky="ew")
+        def browse_dbc():
+            path = filedialog.askopenfilename(parent=dialog, filetypes=[("Client DBC", "*.dbc")])
+            if path:
+                dbc.delete(0, "end")
+                dbc.insert(0, path)
+        ttk.Button(dialog, text="Browse", command=browse_dbc).grid(row=6, column=2, padx=6)
         message = tk.StringVar(value="Use a dedicated read-only TEST world account. No credentials are saved.")
-        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=6, column=0, columnspan=3, padx=12, pady=8)
+        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=7, column=0, columnspan=3, padx=12, pady=8)
         def submit():
             try:
                 data = {key: entry.get() for key, entry in values.items()}
@@ -134,10 +144,16 @@ class App:
                 message.set("Check host, port, database, read-only user, password and CA file.")
                 return
             values["password"].delete(0, "end")
+            dbc_path = dbc.get().strip()
             dialog.destroy()
-            self.launch(lambda: read_world(profile, ids, self.cancel.is_set))
-        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=7, column=1, pady=12)
-        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=7, column=0, pady=12)
+            def operation():
+                records = read_world(profile, ids, self.cancel.is_set)
+                if dbc_path:
+                    attach_map_evidence(records, dbc_path, self.cancel.is_set)
+                return records
+            self.launch(operation)
+        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=8, column=1, pady=12)
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=8, column=0, pady=12)
 
     def launch(self, operation):
         self.busy = True
