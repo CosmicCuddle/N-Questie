@@ -212,7 +212,7 @@ do
     end
 end
 
--- Stage 3 batch 01: preserve the independent 28-correction baseline.
+-- Stage 3 batches 01 and 02: preserve the independent 28-correction baseline.
 do
     local toc = assert(io.open("Questie-335.toc", "r"))
     local tocText = toc:read("*a")
@@ -232,6 +232,10 @@ do
         [7703] = {56, 60, 60, 60, "Stage 3 batch 01"},
         [7861] = {44, 51, 46, 51, "Stage 3 batch 01"},
         [7862] = {44, 51, 46, 51, "Stage 3 batch 01"},
+        [604] = {37, 42, 37, 43, "Stage 3 batch 02"},
+        [608] = {37, 42, 37, 45, "Stage 3 batch 02"},
+        [4082] = {48, 54, 50, 54, "Stage 3 batch 02"},
+        [7877] = {56, 60, 57, 60, "Stage 3 batch 02"},
         }
         for id, v in pairs(batch) do
             assert(LEVEL_CORRECTIONS[id] == nil, "duplicate approved level quest "..id)

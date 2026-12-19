@@ -1,8 +1,8 @@
--- N-Questie Stage 3, owner-approved correction batch 01 (19 Dec 2026).
+-- N-Questie Stage 3, owner-approved correction batches 01 and 02 (19 Dec 2026).
 -- Only existing quest minimum/nominal levels; no other field changes.
 if not (QuestieCompat and QuestieCompat.Is335 and QuestieCompat.RegisterCorrection) then return end
 local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
-QuestieCompat.NQuestieReviewedLevelRevision = 1
+QuestieCompat.NQuestieReviewedLevelRevision = 2
 local verifiedLevels = {
     [567] = {17, 28, 19, 28, "Dangerous!"},
     [684] = {29, 39, 30, 39, "Wanted!  Marez Cowl"},
@@ -17,6 +17,11 @@ local verifiedLevels = {
     [7703] = {56, 60, 60, 60, "Unfinished Gordok Business"},
     [7861] = {44, 51, 46, 51, "Wanted: Vile Priestess Hexx and Her Minions"},
     [7862] = {44, 51, 46, 51, "Job Opening: Guard Captain of Revantusk Village"},
+    -- Owner-approved batch 02 (19 Dec 2026).
+    [604] = {37, 42, 37, 43, "The Bloodsail Buccaneers"},
+    [608] = {37, 42, 37, 45, "The Bloodsail Buccaneers"},
+    [4082] = {48, 54, 50, 54, "KILL ON SIGHT: High Ranking Dark Iron Officials"},
+    [7877] = {56, 60, 57, 60, "The Treasure of the Shen'dralar"},
 }
 QuestieCompat.RegisterCorrection("questData", function()
     local keys, data = QuestieDB.questKeys, QuestieDB.questData
