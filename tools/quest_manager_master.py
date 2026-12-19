@@ -95,11 +95,13 @@ def load(path):
     except (OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         raise ReviewError("Unable to read a valid private master file.") from None
 
-def prepare(records, drafts, prior=None):
+def prepare(records, drafts, prior=None, *, expected_parent=None):
     if prior is not None:
         validate(prior)
+    if expected_parent is not None and (prior is None or prior["sha256"] != expected_parent):
+        raise ReviewError("Selected parent revision differs from the opened master. Reopen it before editing.")
     combined = {r["id"]: copy.deepcopy(r) for r in prior["records"]} if prior else {}
-    seen = set()
+    seen, changed = set(), False
     for row in records:
         if row["status"] != "Review required":
             continue
@@ -111,12 +113,18 @@ def prepare(records, drafts, prior=None):
         seen.add(qid)
         old = combined.get(qid)
         if old is not None and old != current:
-            raise ReviewError(f"Quest {qid} conflicts with previous master; no silent replacement.")
+            if expected_parent is None or old["sourceSha256"] != current["sourceSha256"] or old["sourceReview"] != current["sourceReview"]:
+                raise ReviewError(f"Quest {qid} conflicts with previous master; reopen matching revision or review changed source separately.")
+            # Only pending proposed overrides can change in this schema.
+            # Original evidence and protected status remain immutable.
+            if any(old[k] != current[k] for k in old if k != "proposedOverrides"):
+                raise ReviewError("Only pending field overrides can be revised.")
+        changed = changed or old != current
         combined[qid] = current
     if not seen or len(combined) > MAX_RECORDS:
         raise ReviewError("No reviewable records or master size limit exceeded.")
-    if prior is not None and len(combined) == len(prior["records"]):
-        raise ReviewError("No new master records; existing revision preserved.")
+    if prior is not None and not changed:
+        raise ReviewError("No master changes; existing revision preserved.")
     rows = [combined[k] for k in sorted(combined)]
     doc = {"format": FORMAT, "revision": prior["revision"]+1 if prior else 1,
            "parentSha256": prior["sha256"] if prior else None, "records": rows,
@@ -124,12 +132,12 @@ def prepare(records, drafts, prior=None):
     doc["sha256"] = checksum(doc)
     return validate(doc)
 
-def save(path, records, drafts, previous=None):
+def save(path, records, drafts, previous=None, *, expected_parent=None):
     target = Path(path)
     if not target.name.lower().endswith(SUFFIX) or target.exists():
         raise ReviewError("Choose a new .nqmaster.json filename.")
     prior, raw = load(previous) if previous else (None, None)
-    doc = prepare(records, drafts, prior)
+    doc = prepare(records, drafts, prior, expected_parent=expected_parent)
     payload = json.dumps(doc, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False).encode("utf-8")
     if len(payload) > MAX_BYTES:
         raise ReviewError("Master exceeds supported size.")
@@ -141,7 +149,7 @@ def save(path, records, drafts, previous=None):
     publish(target, payload)
     return doc
 
-def select(path, ids):
+def select_with_revision(path, ids):
     doc, _ = load(path)
     if not 1 <= len(ids) <= MAX_BATCH:
         raise ReviewError("Select up to 100 master quest IDs.")
@@ -157,4 +165,7 @@ def select(path, ids):
         fields = original(row)
         fields.update({k: v["after"] for k,v in record["proposedOverrides"].items()})
         drafts.put(row, fields)
-    return rows, drafts, doc["revision"]
+    return rows, drafts, doc["revision"], doc["sha256"]
+
+def select(path, ids):
+    return select_with_revision(path, ids)[:3]

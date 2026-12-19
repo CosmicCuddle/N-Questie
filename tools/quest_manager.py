@@ -31,6 +31,7 @@ class App:
         self.records = []
         self.drafts = Drafts()
         self.pending_profile = None
+        self.master_parent = None
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
         self.status = tk.StringVar(value="Select a local HeidiSQL world export.")
@@ -295,7 +296,7 @@ class App:
             elif kind == "folder_recovery":
                 self.status.set(value)
             elif kind == "master_open":
-                rows, drafts, revision = value
+                rows, drafts, revision, self.master_parent = value
                 self.records, self.drafts = rows, drafts
                 self.tree.delete(*self.tree.get_children())
                 for index, row in enumerate(rows):
@@ -303,6 +304,7 @@ class App:
                 self.status.set(f"Master revision {revision} opened for local review; no generation approval.")
                 self.tree.selection_set("0")
             else:
+                self.master_parent = None
                 self.drafts.clear()
                 self.records = value
                 self.tree.delete(*self.tree.get_children())
@@ -530,7 +532,7 @@ class App:
             return
         previous = None
         choice = messagebox.askyesnocancel("Private master revision",
-                  "Add newly reviewed quests to an existing master revision? Choose No to start a new private register.", parent=self.root)
+                  "Extend an existing master revision? To revise existing proposals, first open their exact parent revision. Choose No for a new register.", parent=self.root)
         if choice is None:
             return
         if choice:
@@ -542,11 +544,12 @@ class App:
         if not target:
             return
         count = sum(r["status"] == "Review required" for r in self.records)
+        expected_parent = self.master_parent if previous else None
         if not messagebox.askyesno("Save pending master review?",
-                f"Review scope: {count} records. Private source data and proposed edits only. No approval, overwriting, installation or server change. Store outside WoW and GitHub.", parent=self.root):
+                f"Review scope: {count} records. Private source data and proposed edits only. Existing proposals can change only from their exact opened revision. No approval or installation. Store outside WoW and GitHub.", parent=self.root):
             return
         def work():
-            doc = master.save(target, self.records, self.drafts, previous)
+            doc = master.save(target, self.records, self.drafts, previous, expected_parent=expected_parent)
             return f"Private master revision {doc['revision']} saved: {len(doc['records'])} records. Prior revision preserved; no generation approval."
         self.launch(work, folder_recovery=True)
 
@@ -561,7 +564,7 @@ class App:
         path = filedialog.askopenfilename(parent=self.root, title="Choose private master revision", filetypes=[("Private master", "*.nqmaster.json")])
         if not path or not self.confirm_replace():
             return
-        self.launch(lambda: master.select(path, ids), master_open=True)
+        self.launch(lambda: master.select_with_revision(path, ids), master_open=True)
 
     def confirm_replace(self, parent=None):
         return not len(self.drafts) or messagebox.askyesno(

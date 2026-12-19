@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 from quest_manager_editor import Drafts, original, ReviewError
-from quest_manager_master import save, load, select, prepare
+from quest_manager_master import save, load, select, select_with_revision, prepare
 from test_quest_manager_editor import fixture
 
 class MasterTests(unittest.TestCase):
@@ -64,3 +64,28 @@ class MasterTests(unittest.TestCase):
         self.assertEqual(set(doc["entities"]), {"npc:7", "item:7"})
         with self.assertRaises(ReviewError):
             prepare([{"id": 66001, "status": "Excluded"}], Drafts())
+
+    def test_guarded_pending_edits_and_revert(self):
+        first = save(self.first, [self.row], self.drafts)
+        rows, edits, rev, parent = select_with_revision(self.first, [2002])
+        edits.put(rows[0], dict(original(rows[0]), LogTitle="Revised title"))
+        second = self.root / "two.nqmaster.json"
+        updated = save(second, rows, edits, self.first, expected_parent=parent)
+        self.assertEqual(updated["records"][0]["sourceReview"], first["records"][0]["sourceReview"])
+        self.assertEqual(updated["records"][0]["proposedOverrides"]["LogTitle"], {"before": "Original", "after": "Revised title"})
+        self.assertEqual(updated["records"][0]["approvedOverrides"], {})
+        self.assertEqual(load(self.first)[0], first)
+        with self.assertRaises(ReviewError):
+            save(self.root / "stale.nqmaster.json", rows, Drafts(), second, expected_parent=parent)
+        rows, edits, _, parent = select_with_revision(second, [2002])
+        edits.discard(rows[0])
+        third = save(self.root / "three.nqmaster.json", rows, edits, second, expected_parent=parent)
+        self.assertEqual(third["records"][0]["proposedOverrides"], {})
+        self.assertEqual(third["revision"], 3)
+
+    def test_changed_source_refused_even_with_matching_parent(self):
+        first = save(self.first, [self.row], self.drafts)
+        self.row["source"]["MinLevel"] = "13"
+        with self.assertRaises(ReviewError):
+            save(self.root / "conflict.nqmaster.json", [self.row], self.drafts, self.first, expected_parent=first["sha256"])
+        self.assertEqual(load(self.first)[0], first)
