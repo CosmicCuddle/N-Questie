@@ -153,7 +153,7 @@ end
 -------------------------------------------------------------------------------
 local QK = { name = 1, startedBy = 2, finishedBy = 3, requiredLevel = 4, questLevel = 5,
              requiredRaces = 6, objectivesText = 8, objectives = 10, preQuestGroup = 12,
-             preQuestSingle = 13, exclusiveTo = 16, zoneOrSort = 17, questFlags = 23 }
+             preQuestSingle = 13, exclusiveTo = 16, zoneOrSort = 17, questFlags = 23, specialFlags = 24 }
 
 -- questId = {before requiredLevel, before questLevel, after requiredLevel, after questLevel, source}
 -- Each quest has its own expected values (no shared fixtures).
