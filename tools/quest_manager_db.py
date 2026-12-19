@@ -7,6 +7,8 @@ from pathlib import Path
 from quest_manager_review import (ADDON_FIELDS, EXCLUDED, LINKS, MAX_BATCH,
                                   MAX_ID, QUEST_FIELDS, ReviewError, preview)
 
+from quest_manager_dependencies import collect, TABLES as DEPENDENCY_TABLES
+
 MAX_ROWS = 2000
 
 
@@ -43,7 +45,7 @@ def verify_grants(grants, database):
     usage = re.compile(r"GRANT USAGE ON \*\.\* TO " + account, re.I)
     select = re.compile(r"GRANT SELECT ON " + target +
                         r"(?:\*|\x60([A-Za-z0-9_]+)\x60|([A-Za-z0-9_]+)) TO " + account, re.I)
-    permitted = {"quest_template", "quest_template_addon", *LINKS}
+    permitted = {"quest_template", "quest_template_addon", *LINKS, *DEPENDENCY_TABLES}
     has_select = False
     for grant in grants:
         if not isinstance(grant, str):
@@ -162,7 +164,10 @@ def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_conn
                         raise ReviewError("Duplicate selected record.")
                     target[qid] = {k: None if v is None else str(v) for k, v in row.items()}
         check_cancel()
-        return preview(ids, quests, addons, links, seen)
+        stage = "supporting entities and spawns"
+        records = collect(preview(ids, quests, addons, links, seen), query)
+        check_cancel()
+        return records
     except ReviewError:
         raise
     except Exception:
@@ -172,12 +177,19 @@ def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_conn
                           ". Check access, trusted certificate and installed schema.") from None
     finally:
         if connection is not None:
+            # Close all resources even when the transport has already failed.
+            # Do not allow driver cleanup errors to leak private connection data.
             try:
                 if in_transaction:
                     connection.rollback()
-            finally:
-                try:
-                    if cursor is not None:
-                        cursor.close()
-                finally:
-                    connection.close()
+            except Exception:
+                pass
+            try:
+                if cursor is not None:
+                    cursor.close()
+            except Exception:
+                pass
+            try:
+                connection.close()
+            except Exception:
+                pass

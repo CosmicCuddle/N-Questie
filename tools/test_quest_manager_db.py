@@ -74,8 +74,10 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(rows[1]["status"], "Excluded")
         self.assertTrue(fake.rolled_back and fake.closed)
         queries = [(sql, p) for sql, p in fake.calls if " WHERE " in sql]
-        self.assertEqual(len(queries), 6)
-        self.assertTrue(all(params == (2001,) for _, params in queries))
+        self.assertEqual(len(queries), 9)
+        self.assertTrue(all(params == (2001,) for _, params in queries[:7]))
+        self.assertEqual(queries[7][1], (7,))
+        self.assertEqual(queries[8][1], (7, 7, 7))
         self.assertIn(("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY", ()), fake.calls)
         self.assertNotIn("secret", repr(self.profile))
 

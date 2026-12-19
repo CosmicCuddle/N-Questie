@@ -1,0 +1,124 @@
+"""Bounded, read-only dependency collection for selected direct world imports.
+
+Raw spawn evidence only. No assumed active spawn, kill semantics or map pin.
+"""
+import math
+from collections import defaultdict
+from quest_manager_review import MAX_ID, ReviewError
+
+TABLES = frozenset(("creature_template", "creature", "gameobject_template",
+                    "gameobject", "item_template"))
+MAX_ENTITIES = 1000
+MAX_ROWS = 2000
+SPAWN_FIELDS = ("guid", "map", "position_x", "position_y", "position_z",
+                "orientation", "phaseMask", "spawnMask")
+
+
+def collect(records, query):
+    """Attach typed dependencies to the in-memory preview only."""
+    requested = {"npc": set(), "gameobject": set(), "item": set()}
+    per_quest = defaultdict(set)
+    active = {r["id"]: r for r in records if r["status"] == "Review required"}
+
+    def add(qid, kind, entry):
+        if not 1 <= entry <= MAX_ID:
+            raise ReviewError("Invalid dependency ID; review source fields.")
+        requested[kind].add(entry)
+        per_quest[qid].add((kind, entry))
+        if sum(map(len, requested.values())) > MAX_ENTITIES:
+            raise ReviewError("Too many distinct supporting entities. Select fewer quests.")
+
+    def select(table, fields, keys, ids):
+        if not ids:
+            return []
+        params = tuple(sorted(ids)) * len(keys)
+        placeholders = ",".join(["%s"] * len(ids))
+        # All identifiers are fixed internal constants. IDs are bound.
+        columns = ",".join(chr(96) + f + chr(96) for f in fields)
+        where = " OR ".join(f"{key} IN ({placeholders})" for key in keys)
+        rows = query(f"SELECT {columns} FROM {table} WHERE ({where}) LIMIT {MAX_ROWS+1}", params)
+        if any(set(r) != set(fields) for r in rows):
+            raise ReviewError("Installed dependency schema differs from the supported world schema.")
+        return rows
+
+    for qid, record in active.items():
+        for links in record["relationships"].values():
+            for link in links:
+                add(qid, link["type"], link["id"])
+        for objective in record["objectives"]:
+            kind = "npc" if objective["type"] == "npc-credit" else objective["type"]
+            add(qid, kind, objective["id"])
+        source = record["source"]
+        for field in ("StartItem", *(f"ItemDrop{i}" for i in range(1, 5))):
+            entry = int(source[field])
+            if entry:
+                add(qid, "item", entry)
+
+    # Item-started quest is distinct from the item provided on acceptance.
+    item_fields = ("entry", "name", "startquest")
+    for row in select("item_template", item_fields, ("startquest",), active):
+        qid, entry = int(row["startquest"]), int(row["entry"])
+        if qid not in active:
+            raise ReviewError("Unexpected item-start quest outside selection.")
+        add(qid, "item", entry)
+        link = {"type": "item", "id": entry}
+        if link not in active[qid]["relationships"]["starts"]:
+            active[qid]["relationships"]["starts"].append(link)
+
+    entities = {}
+    for kind, table, fields in (
+        ("npc", "creature_template", ("entry", "name", "lootid")),
+        ("gameobject", "gameobject_template", ("entry", "name", "type")),
+        ("item", "item_template", item_fields),
+    ):
+        for row in select(table, fields, ("entry",), requested[kind]):
+            entry = int(row["entry"])
+            key = (kind, entry)
+            if entry not in requested[kind] or key in entities:
+                raise ReviewError("Unexpected or duplicate entity template.")
+            entities[key] = {"type": kind, "id": entry, "template": row, "spawns": []}
+
+    for kind, table, keys in (
+        ("npc", "creature", ("id1", "id2", "id3")),
+        ("gameobject", "gameobject", ("id",)),
+    ):
+        seen = set()
+        for row in select(table, SPAWN_FIELDS + keys, keys, requested[kind]):
+            guid = int(row["guid"])
+            if guid <= 0 or guid in seen:
+                raise ReviewError("Invalid or duplicate spawn GUID.")
+            seen.add(guid)
+            entries = {int(row[k]) for k in keys} & requested[kind]
+            if not entries:
+                raise ReviewError("Unexpected spawn outside selected dependencies.")
+            finite = all(math.isfinite(float(row[f])) for f in
+                         ("position_x", "position_y", "position_z", "orientation"))
+            for entry in sorted(entries):
+                entity = entities.get((kind, entry))
+                if entity is not None:
+                    # Preserve raw numeric IDs and masks. Invalid coordinates
+                    # cannot be interpreted as a verified location.
+                    entity["spawns"].append({"raw": row if finite else {
+                        k: v for k, v in row.items() if k not in
+                        ("position_x", "position_y", "position_z", "orientation")},
+                        "coordinateStatus": "unconverted" if finite else "invalid",
+                        "availability": "unverified"})
+
+    for qid, record in active.items():
+        record["dependencies"] = []
+        issues = record["issues"]
+        # Replace the original generic dependency warning only for this slice.
+        generic = "Entity names, item sources and spawn coordinates not yet collected."
+        if generic in issues:
+            issues.remove(generic)
+        issues.append("Item acquisition/loot sources, map conversion and active spawn availability remain unverified.")
+        for kind, entry in sorted(per_quest[qid]):
+            entity = entities.get((kind, entry))
+            if entity is None:
+                record["dependencies"].append({"type": kind, "id": entry, "status": "Unverified"})
+                issues.append(f"Missing {kind} template {entry}.")
+                continue
+            record["dependencies"].append(entity)
+            if kind != "item" and not entity["spawns"]:
+                issues.append(f"No static spawn observed for {kind} {entry}; may be scripted.")
+    return records
