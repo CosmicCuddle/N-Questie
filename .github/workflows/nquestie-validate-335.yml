@@ -40,6 +40,7 @@ jobs:
       - name: Validate effective 3.3.5a Questie DB with all 28 reviewed level corrections
         env:
           NQ_VALIDATE_EXPECT_LEVEL_COUNT: '28'
+          NQ_STAGE3_PUBLIC_INDEX: ${{ github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' && '1' || '0' }}
         run: lua cli/validate-335.lua
 
       - name: Negative tests (synthetic faults must fail the harness)
