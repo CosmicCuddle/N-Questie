@@ -1,0 +1,148 @@
+"""CI-only synthetic world fixture. Never point this script at a live server."""
+import os
+import socket
+import struct
+import subprocess
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from pymysql.constants import CLIENT
+from quest_manager_db import ConnectionInput, read_world, strict_driver_connection, ReviewError
+from quest_manager_review import QUEST_FIELDS, ADDON_FIELDS, LINKS
+from quest_manager_dependencies import SPAWN_FIELDS
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def rejected(call, expected):
+    try:
+        call()
+    except ReviewError as error:
+        require(expected in str(error), "Wrong rejection: " + str(error))
+    else:
+        raise AssertionError("Unsafe connection accepted")
+
+
+def sql_fixture():
+    # Only synthetic test data. The admin connection is local to the
+    # disposable labelled Docker container, not the manager.
+    out = ["CREATE DATABASE world_test;",
+           "USE world_test;",
+           "CREATE USER 'fixture_reader'@'%' IDENTIFIED BY 'fixture-only-reader';",
+           "CREATE USER 'fixture_writer'@'%' IDENTIFIED BY 'fixture-only-writer';",
+           "GRANT SELECT ON world_test.* TO 'fixture_reader'@'%';",
+           "GRANT SELECT, UPDATE ON world_test.* TO 'fixture_writer'@'%';"]
+    def table(name, fields, row):
+        strings = {"LogTitle", "LogDescription", "name"}
+        defs = ",".join(f"\x60{k}\x60 " + ("VARCHAR(255)" if k in strings else "DOUBLE" if k.startswith("position_") or k=="orientation" else "BIGINT") + " NOT NULL" for k in fields)
+        values = ",".join("'" + str(row.get(k, "")) + "'" if k in strings else str(row.get(k, 0)) for k in fields)
+        out.append(f"CREATE TABLE {name} ({defs}) ENGINE=InnoDB;")
+        if row:
+            out.append(f"INSERT INTO {name} VALUES ({values});")
+    table("quest_template", QUEST_FIELDS, dict(ID=2001, LogTitle="Synthetic fixture",
+          LogDescription="Not live gameplay", MinLevel=12, QuestLevel=-1,
+          RequiredNpcOrGo1=7, RequiredNpcOrGoCount1=8,
+          RequiredNpcOrGo2=-7, RequiredNpcOrGoCount2=2,
+          RequiredItemId1=7, RequiredItemCount1=3, StartItem=7))
+    table("quest_template_addon", ADDON_FIELDS, {"ID": 2001})
+    for name in LINKS:
+        table(name, ("id", "quest"), {"id": 7, "quest": 2001}
+              if name in ("creature_queststarter", "gameobject_questender") else {})
+    table("creature_template", ("entry", "name", "lootid"), {"entry": 7, "name": "NPC", "lootid": 12})
+    table("gameobject_template", ("entry", "name", "type"), {"entry": 7, "name": "Object", "type": 3})
+    table("item_template", ("entry", "name", "startquest"), {"entry": 7, "name": "Item", "startquest": 2001})
+    table("creature", SPAWN_FIELDS + ("id1", "id2", "id3"),
+          dict(guid=22, id1=5, id2=7, map=0, position_x=100, phaseMask=1, spawnMask=1))
+    table("gameobject", SPAWN_FIELDS + ("id",), dict(guid=22, id=7, map=0, position_y=200, phaseMask=1, spawnMask=1))
+    return "\n".join(out)
+
+
+def no_tls_greeting(profile):
+    """Real pinned driver against protocol greeting without SSL capability.
+    Observe that it sends no auth packet to the synthetic loopback peer.
+    """
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(10)
+        received = []
+        errors = []
+        caps = CLIENT.PROTOCOL_41 | CLIENT.SECURE_CONNECTION | CLIENT.PLUGIN_AUTH | CLIENT.CONNECT_WITH_DB
+        greeting = (b"\x0a8.4.0-fixture\x00" + struct.pack("<I", 1) + b"12345678\x00" +
+                    struct.pack("<H", caps & 0xffff) + b"\x2d" + struct.pack("<H", 2) +
+                    struct.pack("<H", caps >> 16) + b"\x15" + b"\x00"*10 +
+                    b"abcdefghijkl\x00mysql_native_password\x00")
+        def peer():
+            try:
+                client, _ = listener.accept()
+                with client:
+                    client.settimeout(5)
+                    client.sendall(len(greeting).to_bytes(3, "little") + b"\x00" + greeting)
+                    try:
+                        received.append(client.recv(4096))
+                    except ConnectionResetError:
+                        received.append(b"")
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+        worker = threading.Thread(target=peer, daemon=True)
+        worker.start()
+        rejected(lambda: strict_driver_connection(replace(profile, host="127.0.0.1",
+                 port=listener.getsockname()[1])), "TLS is required")
+        worker.join(8)
+        require(not worker.is_alive() and not errors and received == [b""],
+                "TLS refusal must precede any authentication packet")
+        print("NQ_MANAGER_NO_TLS_AUTH_PACKET_PASS")
+
+
+def main():
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux",
+            "Disposable GitHub Actions Linux fixture only")
+    name = os.environ["NQ_FIXTURE_NAME"]
+    expected = "nq-manager-fixture-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
+    require(name == expected, "Invalid disposable container name")
+    label = subprocess.check_output(["docker", "inspect", "--format",
+             '{{index .Config.Labels "nq.fixture"}}', name], text=True).strip()
+    require(label == "true", "Not a disposable manager fixture")
+    command = ["docker", "exec", "-i", name, "mysql", "-uroot", "-pfixture-only-root"]
+    for _ in range(60):
+        test = subprocess.run(command + ["-e", "SELECT 1"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+        if test.returncode == 0:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("Disposable database did not initialise")
+    subprocess.run(command, input=sql_fixture(), text=True, check=True, capture_output=True)
+    ca = str(Path(os.environ["RUNNER_TEMP"]) / "nq-manager-certs" / "ca.pem")
+    profile = ConnectionInput("localhost", 33306, "world_test", "fixture_reader",
+                              ca, "fixture-only-reader")
+    no_tls_greeting(profile)
+    rows = read_world(profile, [2001, 30000])
+    require(rows[0]["status"] == "Review required" and rows[1]["status"] == "Excluded",
+            "Direct synthetic review failed")
+    deps = {(x["type"], x["id"]): x for x in rows[0]["dependencies"]}
+    require(set(deps) == {("npc", 7), ("gameobject", 7), ("item", 7)}, "Typed dependency mismatch")
+    require(deps["npc", 7]["spawns"][0]["raw"]["id2"] == 7, "Alternate spawn missing")
+    require(deps["gameobject", 7]["spawns"][0]["coordinateStatus"] == "unconverted",
+            "Unverified raw coordinate treated as converted")
+    require({"type": "item", "id": 7} in rows[0]["relationships"]["starts"], "Item starter missing")
+    print("NQ_MANAGER_REAL_TLS_READ_PASS")
+    rejected(lambda: read_world(replace(profile, host="127.0.0.1"), [2001]), "connect")
+    print("NQ_MANAGER_WRONG_HOST_REJECT_PASS")
+    rejected(lambda: read_world(replace(profile, user="fixture_writer",
+             password="fixture-only-writer"), [2001]), "permissions refused")
+    print("NQ_MANAGER_WRITE_GRANT_REJECT_PASS")
+    # Confirm source rows remain unchanged, with the fixture admin socket.
+    check = subprocess.check_output(command + ["-N", "-e",
+             "SELECT COUNT(*) FROM world_test.quest_template WHERE ID=2001 AND RequiredNpcOrGoCount1=8"],
+             text=True).strip()
+    require(check == "1", "Source fixture changed")
+    print("NQ_MANAGER_SOURCE_PRESERVED_PASS")
+
+
+if __name__ == "__main__":
+    main()

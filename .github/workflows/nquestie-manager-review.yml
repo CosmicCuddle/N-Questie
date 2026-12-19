@@ -20,3 +20,38 @@ jobs:
         run: python -m unittest discover -s tools -p "test_quest_manager*.py" -v
       - name: Verify GUI imports
         run: python -c "import sys; sys.path.insert(0, 'tools'); import quest_manager"
+
+  disposable-mysql:
+    if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NQ_FIXTURE_NAME: nq-manager-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned database connector
+        run: python -m pip install -r tools/quest_manager_requirements.txt
+      - name: Start disposable TLS MySQL fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          certs="$RUNNER_TEMP/nq-manager-certs"
+          mkdir -m 755 "$certs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=NQ-fixture-CA -keyout "$certs/ca.key" -out "$certs/ca.pem"
+          openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout "$certs/server-key.pem" -out "$certs/server.csr"
+          printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' > "$certs/extensions"
+          openssl x509 -req -in "$certs/server.csr" -CA "$certs/ca.pem" -CAkey "$certs/ca.key" -CAcreateserial -days 1 -extfile "$certs/extensions" -out "$certs/server-cert.pem"
+          # Synthetic short-lived certificate only; container mysql user needs read access.
+          chmod 644 "$certs/server-key.pem" "$certs/server-cert.pem" "$certs/ca.pem"
+          docker run -d --name "$NQ_FIXTURE_NAME" --label nq.fixture=true -p 127.0.0.1:33306:3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-only-root \
+            -v "$certs:/fixture-certs:ro" mysql:8.4 \
+            --ssl-ca=/fixture-certs/ca.pem --ssl-cert=/fixture-certs/server-cert.pem --ssl-key=/fixture-certs/server-key.pem
+      - name: Verify real driver TLS and read-only extraction
+        run: python tools/quest_manager_db_integration.py
+      - name: Remove disposable test container
+        if: always()
+        run: docker rm -f "$NQ_FIXTURE_NAME" || true
