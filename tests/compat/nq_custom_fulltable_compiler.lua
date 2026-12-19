@@ -716,6 +716,7 @@ Questie.db.profile.debugEnabled = false
 GetLocale = function() return "enUS" end
 GetTime = function() return 1 end
 UnitClass = function() return "Warrior" end
+UnitFactionGroup = function() return "Horde" end
 StaticPopupDialogs = {}
 local reloads = 0
 ReloadUI = function() reloads = reloads + 1 end
