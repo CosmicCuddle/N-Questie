@@ -263,6 +263,10 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
         if checkCache then
             cache.dbIsCompiled = false
             cache.nQuestieCacheSizes = nil
+            -- Never let old compiled payloads mask a partially failed rebuild.
+            for _, key in ipairs({"npc", "obj", "quest", "item"}) do
+                cache[key.."Bin"], cache[key.."Ptrs"] = nil, nil
+            end
         end
         print("\124cFFAAEEFF" .. l10n("Questie DB has updated!") .. "\124r\124cFFFF6F22 " .. l10n("Data is being processed, this may take a few moments and cause some lag..."))
         loadFullDatabase()
