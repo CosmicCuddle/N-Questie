@@ -16,7 +16,7 @@ local function fixture()
     QuestieLoader={ImportModule=function() return db end}
     NQuestieCustomQuestData={quests=data.quests}
 end
-local function loadRecords() dofile("Compat/NQuestieCustomQuestLoader.lua");return registry.questData() end
+local function loadRecords() dofile("tests/compat/nq_restored_loader_candidate.lua");return registry.questData() end
 fixture()
 local q=loadRecords()
 check(q[109681] and q[109684],"both explicit records admitted")

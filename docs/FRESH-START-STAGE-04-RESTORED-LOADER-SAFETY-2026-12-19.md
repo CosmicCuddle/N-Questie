@@ -1,0 +1,3 @@
+# Isolated restored loader candidate safety gate
+
+The existing active loader remains byte-identical to the reviewed draft and its pinned hash check remains intact. The source-item extension is moved to tests/compat/nq_restored_loader_candidate.lua for isolated testing only, not TOC or package runtime. Run the complete original synthetic safety suite against the draft separately as well as the dedicated restored-record tests; the normal pinned-loader test still runs against the unchanged active loader. Do not switch the runtime loader or update its reviewed hash until the new candidate has passed, received review and activation approval. This resolves the previous hash mismatch without weakening the safety gate. No production or server changes.
