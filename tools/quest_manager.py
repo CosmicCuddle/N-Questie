@@ -378,7 +378,7 @@ class App:
         box.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         box.pack(fill="both", expand=True)
-        box.insert("1.0", json.dumps(report, indent=2, ensure_ascii=False))
+        box.insert("1.0", objective_review.format_report(report))
         box.configure(state="disabled")
         ttk.Button(dialog, text="Close", command=dialog.destroy).pack(pady=8)
         self.status.set("Objective comparison complete; no generation approval or data changes.")

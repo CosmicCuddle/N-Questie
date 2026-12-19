@@ -76,3 +76,36 @@ def review(records, drafts, path):
                                "Loot, map, conditions, progression and new dependencies require verification."]
         result.append(item)
     return {"evidenceSha256": digest, "records": result, "generationApproved": False}
+
+def format_report(report):
+    """Readable presentation only; never use formatted text as evidence."""
+    labels = {"npc-credit": "NPC credit", "gameobject": "Gameobject", "item": "Item"}
+    lines = ["OBJECTIVE COMPATIBILITY REVIEW", "",
+             "Read-only comparison. Nothing is approved for generation.",
+             "The selected validation log is not authenticated.", ""]
+    for row in report["records"]:
+        lines.extend([f"Quest {row['id']} — {row['status']}", ""])
+        if "draftComparison" not in row:
+            continue
+        for kind, label in labels.items():
+            old = row["originalComparison"][kind]
+            new = row["draftComparison"][kind]
+            if not (old["proposed"] or new["proposed"] or new["effectiveIds"]):
+                continue
+            def slots(values):
+                return ", ".join(f"{v['id']} × {v['count']} (slot {v['slot']})" for v in values) or "None"
+            lines.extend([label,
+                          "  Original: " + slots(old["proposed"]),
+                          "  Draft: " + slots(new["proposed"]),
+                          "  Compiled IDs: " + (", ".join(map(str, new["effectiveIds"])) or "None"),
+                          "  Original: " + old["status"],
+                          "  Draft: " + new["status"], ""])
+        complex_fields = row["effectiveComplexObjectives"]
+        for field, value in complex_fields.items():
+            if value not in ("-", "0"):
+                lines.append(f"Complex {field} evidence: {value} (manual review)")
+        for value in row["unobservedTemplates"]:
+            lines.append(f"Template not observed in original review: {value['type']} {value['id']}")
+        lines.extend(["", row["quantityEvidence"], *row["limitations"], ""])
+    lines.extend(["Selected log SHA256:", report["evidenceSha256"]])
+    return chr(10).join(lines)

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from quest_manager_editor import Drafts, original, ReviewError
-from quest_manager_objective_review import review, direct_ids
+from quest_manager_objective_review import review, direct_ids, format_report
 from test_quest_manager_editor import fixture
 from test_quest_manager_effective_titles import fixture_log
 
@@ -45,3 +45,14 @@ class ObjectiveReviewTests(unittest.TestCase):
             with self.assertRaises(ReviewError):
                 direct_ids(value)
         self.assertEqual(direct_ids("7,7,8"), [7,7,8])
+
+    def test_readable_report_preserves_warnings(self):
+        self.log()
+        report = review([self.row], self.store, self.path)
+        text = format_report(report)
+        self.assertIn("Nothing is approved for generation", text)
+        self.assertIn("NPC credit", text)
+        self.assertIn("8 × 3 (slot 1)", text)
+        self.assertIn("Complex killCredit evidence: 8:9", text)
+        self.assertIn("Template not observed", text)
+        self.assertIn(report["evidenceSha256"], text)
