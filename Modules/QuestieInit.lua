@@ -92,7 +92,7 @@ local coYield = coroutine.yield
 -- content checksum: equal-length changes inside records are not detected.
 -- The pointer codec is a two-byte count followed by six bytes per row
 -- (24-bit id, 24-bit 1-based offset). See DBCompiler:EncodePointerMap.
-local function inspectCompiledCache(cache, expected)
+function _QuestieInit.InspectCompiledCache(cache, expected)
     local sizes = {}
     for _, key in ipairs({"npc", "obj", "quest", "item"}) do
         local bin, ptrs = cache[key.."Bin"], cache[key.."Ptrs"]
@@ -252,7 +252,7 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
         if type(sizes) ~= "table" then
             needsCompile = true -- one-time migration from older cache format
         else
-            local valid, reason = inspectCompiledCache(cache, sizes)
+            local valid, reason = _QuestieInit.InspectCompiledCache(cache, sizes)
             if not valid then
                 print("N-Questie: Compiled cache needs rebuilding ("..reason..").")
                 needsCompile = true
@@ -272,7 +272,7 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
         loadFullDatabase()
         QuestieDBCompiler:Compile()
         if checkCache then
-            local valid, sizes = inspectCompiledCache(cache)
+            local valid, sizes = _QuestieInit.InspectCompiledCache(cache)
             if not cache.dbIsCompiled or not valid then
                 cache.dbIsCompiled = false
                 error("N-Questie: Compiled cache rebuild did not produce valid structure: "..tostring(sizes))
