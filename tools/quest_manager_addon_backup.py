@@ -1,5 +1,5 @@
 """Offline full addon folder snapshots. Never install or replace an addon.
-No automatic SavedVariables or world/master database access.
+Explicit offline SavedVariables selection supported; no world/master database access.
 """
 import hashlib
 import json
@@ -100,23 +100,51 @@ def copied(source, target, size, expected=None):
         raise ReviewError("Source changed or backup integrity check failed.")
     return value
 
-def create(source, destination):
+SV_FORMAT = "naxx-savedvariables-backup-v1"
+SV_NAMES = {"questie-335.lua", "questie-335.lua.bak"}
+
+def saved_inventory(root, recovery=False):
+    plain(root, True)
+    files, folded, total = {}, set(), 0
+    for path in root.iterdir():
+        key = path.name.casefold()
+        if key not in SV_NAMES:
+            if recovery:
+                raise ReviewError("Unexpected file in SavedVariables backup.")
+            continue
+        relative_name(path.name)
+        if key in folded:
+            raise ReviewError("Duplicate SavedVariables filename.")
+        folded.add(key)
+        info = plain(path)
+        total += info.st_size
+        if info.st_size > MAX_FILE or total > MAX_TOTAL:
+            raise ReviewError("SavedVariables file exceeds supported snapshot size.")
+        files[path.name] = info.st_size
+    if "questie-335.lua" not in folded:
+        raise ReviewError("Choose an account or character SavedVariables folder containing Questie-335.lua.")
+    return files
+
+def create(source, destination, *, savedvariables=False):
     made = False
     try:
         source, target = destinations(source, destination)
-        files = inventory(source)
+        if savedvariables and source.name.casefold() != "savedvariables":
+            raise ReviewError("Choose the actual SavedVariables directory or its offline copy.")
+        scan = saved_inventory if savedvariables else inventory
+        files = scan(source)
         target.mkdir()
         made = True
-        payload = target / "addon"
+        payload = target / ("savedvariables" if savedvariables else "addon")
         payload.mkdir()
         entries = []
         for name, size in sorted(files.items()):
             digest = copied(source / name, payload / name, size)
             entries.append({"path": name, "size": size, "sha256": digest})
-        if inventory(source) != files:
+        if scan(source) != files:
             raise ReviewError("Source inventory changed during backup.")
         with (target / MANIFEST).open("x", encoding="utf-8") as out:
-            json.dump({"format": FORMAT, "files": entries}, out, sort_keys=True, indent=2)
+            json.dump({"format": SV_FORMAT if savedvariables else FORMAT, "files": entries}, out, sort_keys=True, indent=2)
             out.flush()
             os.fsync(out.fileno())
         return len(entries)
@@ -127,7 +155,7 @@ def create(source, destination):
             raise
         raise ReviewError("Unable to create offline addon backup.") from None
 
-def restore(source, destination):
+def restore(source, destination, *, savedvariables=False):
     made = False
     try:
         source, target = destinations(source, destination)
@@ -139,10 +167,11 @@ def restore(source, destination):
         with manifest.open(encoding="utf-8") as stream:
             doc = json.load(stream, object_pairs_hook=_unique)
         if (not isinstance(doc, dict) or set(doc) != {"format", "files"} or
-                doc["format"] != FORMAT or not isinstance(doc["files"], list) or
+                doc["format"] != (SV_FORMAT if savedvariables else FORMAT) or not isinstance(doc["files"], list) or
                 not 1 <= len(doc["files"]) <= MAX_FILES):
             raise ReviewError("Unsupported addon backup manifest.")
-        files = inventory(source / "addon")
+        payload = source / ("savedvariables" if savedvariables else "addon")
+        files = saved_inventory(payload, recovery=True) if savedvariables else inventory(payload)
         entries = {}
         for row in doc["files"]:
             if not isinstance(row, dict) or set(row) != {"path", "size", "sha256"}:
@@ -158,7 +187,7 @@ def restore(source, destination):
         target.mkdir()
         made = True
         for name, (size, digest) in sorted(entries.items()):
-            copied(source / "addon" / name, target / name, size, digest)
+            copied(payload / name, target / name, size, digest)
         return len(entries)
     except (OSError, ValueError, UnicodeError, RecursionError, ReviewError) as exc:
         if made:
