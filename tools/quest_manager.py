@@ -9,6 +9,7 @@ from quest_manager_review import parse_ids, read_snapshot, preview, ReviewError
 from quest_manager_db import ConnectionInput, read_world
 from quest_manager_coordinates import attach as attach_map_evidence
 import quest_manager_profiles as profiles
+from quest_manager_editor import Drafts, original, draft
 
 
 class App:
@@ -22,6 +23,7 @@ class App:
         self.events = queue.Queue()
         self.busy = False
         self.records = []
+        self.drafts = Drafts()
         self.pending_profile = None
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
@@ -37,8 +39,8 @@ class App:
         style.configure("Treeview.Heading", background="#31465a", foreground="#f2f5f8")
         panel = ttk.Frame(root, padding=18)
         panel.pack(fill="both", expand=True)
-        ttk.Label(panel, text="Import quests • Offline review", font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        ttk.Label(panel, text="Read-only preview. No addon, master or server changes.").pack(anchor="w", pady=(2, 12))
+        ttk.Label(panel, text="Quest Manager • Import and draft review", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        ttk.Label(panel, text="Local drafts only. No addon, master or server changes.").pack(anchor="w", pady=(2, 12))
         file_row = ttk.Frame(panel)
         file_row.pack(fill="x")
         ttk.Entry(file_row, textvariable=self.path).pack(side="left", fill="x", expand=True)
@@ -51,6 +53,8 @@ class App:
         self.run.pack(side="left")
         self.direct = ttk.Button(buttons, text="Read database", command=self.start_direct)
         self.direct.pack(side="left", padx=(8, 0))
+        self.edit = ttk.Button(buttons, text="Edit selected quest", command=self.edit_selected, state="disabled")
+        self.edit.pack(side="left", padx=8)
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
         self.stop.pack(side="left", padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=950).pack(anchor="w")
@@ -58,7 +62,7 @@ class App:
         panes.pack(fill="both", expand=True, pady=(8, 0))
         listing = ttk.Frame(panes)
         panes.add(listing, weight=1)
-        self.tree = ttk.Treeview(listing, columns=("id", "name", "status"), show="headings", height=6)
+        self.tree = ttk.Treeview(listing, columns=("id", "name", "status"), show="headings", height=6, selectmode="browse")
         for key, width in (("id", 100), ("name", 400), ("status", 200)):
             self.tree.heading(key, text=key.title())
             self.tree.column(key, width=width)
@@ -75,6 +79,7 @@ class App:
         self.details.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.details.pack(fill="both", expand=True)
+        root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
 
     def choose(self):
@@ -93,7 +98,8 @@ class App:
         except ReviewError as error:
             self.status.set(str(error))
             return
-        self.launch(lambda: preview(ids, *read_snapshot(path, ids, self.cancel.is_set)))
+        if self.confirm_replace():
+            self.launch(lambda: preview(ids, *read_snapshot(path, ids, self.cancel.is_set)))
 
     def start_direct(self):
         if self.busy:
@@ -185,6 +191,8 @@ class App:
                 loaded[0] = None
                 message.set("Connection details changed. Re-enter the password for this endpoint.")
                 return
+            if not self.confirm_replace(parent=dialog):
+                return
             self.pending_profile = profile if remember.get() and profiles.supported() else None
             loaded[0] = None
             values["password"].delete(0, "end")
@@ -201,6 +209,7 @@ class App:
 
     def launch(self, operation):
         self.busy = True
+        self.edit.configure(state="disabled")
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
@@ -232,6 +241,7 @@ class App:
             elif kind == "error":
                 self.status.set(value)
             else:
+                self.drafts.clear()
                 self.records = value
                 self.tree.delete(*self.tree.get_children())
                 for index, row in enumerate(value):
@@ -249,18 +259,99 @@ class App:
                 self.status.set(status)
                 if value:
                     self.tree.selection_set("0")
-                    self.show()
+            self.show()
         self.root.after(100, self.poll)
+
+    def confirm_replace(self, parent=None):
+        return not len(self.drafts) or messagebox.askyesno(
+            "Replace current review?", "A successful new import will discard all unsaved local drafts.",
+            parent=parent or self.root)
+
+    def close(self):
+        if self.busy:
+            self.status.set("Cancel the active review before closing.")
+            return
+        if not len(self.drafts) or messagebox.askyesno(
+                "Close Quest Manager?", "Unsaved local drafts will be discarded.", parent=self.root):
+            self.root.destroy()
+
+    def edit_selected(self):
+        selected = self.tree.selection()
+        if self.busy or not selected:
+            return
+        record = self.records[int(selected[0])]
+        try:
+            initial = original(record)
+            existing = self.drafts.get(record)
+        except ReviewError as error:
+            self.status.set(str(error))
+            return
+        fields = existing["fields"] if existing else initial
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Local quest text draft")
+        dialog.geometry("800x560")
+        dialog.minsize(620, 440)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        panel = ttk.Frame(dialog, padding=14)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text=f"Quest {record['id']} - local candidate only",
+                  font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        ttk.Label(panel, text="Quest title").pack(anchor="w", pady=(12, 2))
+        name = ttk.Entry(panel)
+        name.insert(0, fields["LogTitle"])
+        name.pack(fill="x", pady=(0, 10))
+        ttk.Label(panel, text="Quest log description").pack(anchor="w")
+        description = tk.Text(panel, wrap="word", height=8, font=("Segoe UI", 12))
+        description.insert("1.0", fields["LogDescription"])
+        description.pack(fill="both", expand=True)
+        message = tk.StringVar(value="Original imported data remains unchanged. Objectives, relationships and progression are read-only.")
+        ttk.Label(panel, textvariable=message, wraplength=600).pack(anchor="w", pady=8)
+        actions = ttk.Frame(panel)
+        actions.pack(fill="x")
+        def save_candidate():
+            values = {"LogTitle": name.get(), "LogDescription": description.get("1.0", "end-1c")}
+            try:
+                candidate = draft(record, values)
+            except ReviewError as error:
+                message.set(str(error))
+                return
+            if candidate and not messagebox.askyesno(
+                    "Keep local draft?", f"{len(candidate['changes'])} changed fields. No addon or server changes.",
+                    parent=dialog):
+                return
+            self.drafts.put(record, values)
+            dialog.destroy()
+            self.show()
+            self.status.set("Local draft kept in memory." if candidate else "No changes; local draft cleared.")
+        def discard():
+            if messagebox.askyesno("Discard draft?", "Remove the local draft and keep imported values?", parent=dialog):
+                self.drafts.discard(record)
+                dialog.destroy()
+                self.show()
+        ttk.Button(actions, text="Keep local draft", command=save_candidate).pack(side="left")
+        ttk.Button(actions, text="Discard draft", command=discard).pack(side="left", padx=8)
+        ttk.Button(actions, text="Cancel", command=dialog.destroy).pack(side="right")
 
     def show(self, _event=None):
         selected = self.tree.selection()
+        row = self.records[int(selected[0])] if selected else None
+        editable = row is not None and row["status"] == "Review required"
+        candidate = None
+        if editable:
+            try:
+                candidate = self.drafts.get(row)
+            except ReviewError:
+                editable = False
+        self.edit.configure(state="normal" if editable and not self.busy else "disabled")
         if selected:
-            row = self.records[int(selected[0])]
-            self.details.configure(state="normal")
-            self.details.delete("1.0", "end")
-            self.details.insert("1.0", json.dumps(row, ensure_ascii=False, indent=2))
-            self.details.configure(state="disabled")
-
+            self.tree.set(selected[0], "status", "Local draft" if candidate else row["status"])
+        self.details.configure(state="normal")
+        self.details.delete("1.0", "end")
+        if row is not None:
+            display = {"localDraft": candidate, "originalReview": row} if candidate else row
+            self.details.insert("1.0", json.dumps(display, ensure_ascii=False, indent=2))
+        self.details.configure(state="disabled")
 
 if __name__ == "__main__":
     root = tk.Tk()
