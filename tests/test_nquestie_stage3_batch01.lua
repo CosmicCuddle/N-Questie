@@ -18,6 +18,15 @@ local expected = {
     [608] = {37, 42, 37, 45, "The Bloodsail Buccaneers"},
     [4082] = {48, 54, 50, 54, "KILL ON SIGHT: High Ranking Dark Iron Officials"},
     [7877] = {56, 60, 57, 60, "The Treasure of the Shen'dralar"},
+    -- Owner-approved batch 03 (19 Dec 2026).
+    [594] = {42, 42, 45, 45, "Message in a Bottle"},
+    [630] = {42, 42, 45, 51, "Message in a Bottle"},
+    [1100] = {23, 27, 29, 34, "Lonebrow's Journal"},
+    [1101] = {23, 27, 29, 34, "The Crone of the Kraul"},
+    [3181] = {40, 43, 40, 48, "The Horn of the Beast"},
+    [3182] = {40, 43, 40, 48, "Proof of Deed"},
+    [3201] = {40, 43, 40, 48, "At Last!"},
+    [8424] = {50, 52, 50, 53, "War on the Shadowsworn"},
 }
 local db={questKeys={name=1,requiredLevel=4,questLevel=5},questData={}}
 QuestieLoader={ImportModule=function(_,name) assert(name=="QuestieDB"); return db end}
@@ -30,7 +39,7 @@ dofile("Compat/NQuestieReviewedStage3Batch01Levels.lua")
 check(callback==nil and QuestieCompat.NQuestieReviewedLevelRevision==nil,"non-335 no change")
 QuestieCompat.Is335=true
 dofile("Compat/NQuestieReviewedStage3Batch01Levels.lua")
-check(type(callback)=="function" and QuestieCompat.NQuestieReviewedLevelRevision==2,"335 registration")
+check(type(callback)=="function" and QuestieCompat.NQuestieReviewedLevelRevision==3,"335 registration")
 for id,v in pairs(expected) do db.questData[id]={[1]=v[5],[4]=v[1],[5]=v[2],[10]={{123}},[17]=42} end
 db.questData[999999]={[1]="Unrelated",[4]=1,[5]=2}
 local changes=callback()
@@ -43,7 +52,7 @@ for id,fields in pairs(changes) do
     for k in pairs(fields) do check(k==4 or k==5,"field confinement") end
     check(db.questData[id][4]==v[1] and db.questData[id][5]==v[2] and db.questData[id][10][1][1]==123 and db.questData[id][17]==42,"source unchanged")
 end
-check(n==17 and changes[999999]==nil,"exact approved ids")
+check(n==25 and changes[999999]==nil,"exact approved ids")
 for id,v in pairs(expected) do
     local row=db.questData[id]
     row[1]="Wrong identity"; check(callback()[id]==nil,"title guard"); row[1]=v[5]
@@ -54,4 +63,4 @@ for id,v in pairs(expected) do
 end
 db.questData=nil
 check(next(callback())==nil,"missing database guard")
-print("STAGE3_BATCH01_02_PASS checks="..count)
+print("STAGE3_BATCH01_03_PASS checks="..count)

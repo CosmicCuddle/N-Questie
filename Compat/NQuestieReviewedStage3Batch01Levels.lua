@@ -1,8 +1,8 @@
--- N-Questie Stage 3, owner-approved correction batches 01 and 02 (19 Dec 2026).
+-- N-Questie Stage 3, owner-approved correction batches 01 through 03 (19 Dec 2026).
 -- Only existing quest minimum/nominal levels; no other field changes.
 if not (QuestieCompat and QuestieCompat.Is335 and QuestieCompat.RegisterCorrection) then return end
 local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
-QuestieCompat.NQuestieReviewedLevelRevision = 2
+QuestieCompat.NQuestieReviewedLevelRevision = 3
 local verifiedLevels = {
     [567] = {17, 28, 19, 28, "Dangerous!"},
     [684] = {29, 39, 30, 39, "Wanted!  Marez Cowl"},
@@ -22,6 +22,15 @@ local verifiedLevels = {
     [608] = {37, 42, 37, 45, "The Bloodsail Buccaneers"},
     [4082] = {48, 54, 50, 54, "KILL ON SIGHT: High Ranking Dark Iron Officials"},
     [7877] = {56, 60, 57, 60, "The Treasure of the Shen'dralar"},
+    -- Owner-approved batch 03 (19 Dec 2026).
+    [594] = {42, 42, 45, 45, "Message in a Bottle"},
+    [630] = {42, 42, 45, 51, "Message in a Bottle"},
+    [1100] = {23, 27, 29, 34, "Lonebrow's Journal"},
+    [1101] = {23, 27, 29, 34, "The Crone of the Kraul"},
+    [3181] = {40, 43, 40, 48, "The Horn of the Beast"},
+    [3182] = {40, 43, 40, 48, "Proof of Deed"},
+    [3201] = {40, 43, 40, 48, "At Last!"},
+    [8424] = {50, 52, 50, 53, "War on the Shadowsworn"},
 }
 QuestieCompat.RegisterCorrection("questData", function()
     local keys, data = QuestieDB.questKeys, QuestieDB.questData
