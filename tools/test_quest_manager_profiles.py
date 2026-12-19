@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from quest_manager_db import ConnectionInput
-from quest_manager_profiles import save, load, forget, supported, endpoint, ReviewError, MAGIC
+from quest_manager_profiles import (save, load, forget, supported, endpoint, ReviewError, MAGIC,
+                                    requires_reentry, verified_review)
 
 
 class ProfileTests(unittest.TestCase):
@@ -45,6 +46,19 @@ class ProfileTests(unittest.TestCase):
         self.target.write_bytes(blob)
         with self.assertRaises(ReviewError):
             load(self.target)
+
+    def test_reentry_and_excluded_only_guard(self):
+        from dataclasses import replace
+        self.assertFalse(verified_review([]))
+        self.assertFalse(verified_review([{"status": "Excluded"}]))
+        self.assertTrue(verified_review([{"status": "Excluded"}, {"status": "Review required"}]))
+        self.assertFalse(requires_reentry(self.profile, None))
+        self.assertFalse(requires_reentry(self.profile, self.profile))
+        for change in (dict(host="other.local"), dict(port=3307), dict(database="other"),
+                       dict(user="other"), dict(ca="other.pem")):
+            candidate = replace(self.profile, **change)
+            self.assertTrue(requires_reentry(candidate, self.profile))
+            self.assertFalse(requires_reentry(replace(candidate, password="new"), self.profile))
 
     def test_no_plaintext_fallback_and_failed_replace(self):
         self.target.write_bytes(b"existing")

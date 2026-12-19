@@ -180,8 +180,7 @@ class App:
             except (ReviewError, ValueError):
                 message.set("Check host, port, database, read-only user, password and CA file.")
                 return
-            if (loaded[0] is not None and profiles.endpoint(profile) != profiles.endpoint(loaded[0])
-                    and profile.password == loaded[0].password):
+            if profiles.requires_reentry(profile, loaded[0]):
                 values["password"].delete(0, "end")
                 loaded[0] = None
                 message.set("Connection details changed. Re-enter the password for this endpoint.")
@@ -239,12 +238,14 @@ class App:
                     self.tree.insert("", "end", iid=str(index),
                                      values=(row["id"], row.get("name", "—"), row["status"]))
                 status = f"{len(value)} selected records reviewed. Generation is not available in this slice."
-                if pending is not None:
+                if pending is not None and profiles.verified_review(value):
                     try:
                         profiles.save(pending)
                         status += " Protected connection saved locally."
                     except ReviewError:
                         status += " Review succeeded; protected connection could not be saved."
+                elif pending is not None:
+                    status += " Connection not saved: no verifiable quest review."
                 self.status.set(status)
                 if value:
                     self.tree.selection_set("0")

@@ -77,6 +77,18 @@ def endpoint(profile):
     return (profile.host, profile.port, profile.database, profile.user, profile.ca)
 
 
+def requires_reentry(candidate, loaded):
+    return (loaded is not None and endpoint(candidate) != endpoint(loaded)
+            and candidate.password == loaded.password)
+
+
+def verified_review(records):
+    # read_world returns excluded-only results without connecting. Every
+    # other result can be returned only after verified TLS and grants.
+    return any(row.get("status") in ("Review required", "Not found")
+               for row in records)
+
+
 def save(profile, path=None):
     profile.validate()
     target = profile_path() if path is None else Path(path)
