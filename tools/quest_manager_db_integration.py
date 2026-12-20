@@ -159,6 +159,7 @@ def main():
     require(set(deps) == {("npc", 7), ("gameobject", 7), ("item", 7)}, "Typed dependency mismatch")
     require({k:int(deps["npc",7]["template"][k]) for k in ("minlevel","maxlevel","rank","faction","npcflag")}=={"minlevel":10,"maxlevel":12,"rank":1,"faction":35,"npcflag":2},"NPC provisioning metadata missing")
     require(int(deps["item",7]["template"]["class"])==12 and int(deps["item",7]["template"]["subclass"])==0,"Item provisioning metadata missing")
+    require(int(deps["gameobject",7]["template"]["Data1"])==13,"Gameobject loot metadata missing")
     print("NQ_MANAGER_SOURCE_TEMPLATE_METADATA_PASS")
     require(deps["npc", 7]["spawns"][0]["raw"]["id2"] == 7, "Alternate spawn missing")
     require(int(deps["npc", 7]["spawns"][0]["raw"]["zoneId"]) == 12, "Stored zone missing")
