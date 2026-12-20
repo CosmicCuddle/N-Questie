@@ -18,6 +18,7 @@ import quest_manager_objective_review as objective_review
 import quest_manager_master as master
 import quest_manager_ordinary as ordinary
 import quest_manager_package as review_package
+import quest_manager_approval as approval
 
 
 class App:
@@ -87,6 +88,8 @@ class App:
         self.package_button.pack(side="left", padx=8)
         self.verify_package_button = ttk.Button(ordinary_buttons, text="Verify review ZIP", command=self.verify_package)
         self.verify_package_button.pack(side="left")
+        self.approval_button = ttk.Button(ordinary_buttons, text="Confirm staging review", command=self.inspect_approval)
+        self.approval_button.pack(side="left", padx=8)
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -258,7 +261,7 @@ class App:
         ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=10, column=1, pady=12)
         ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=10, column=0, pady=12)
 
-    def launch(self, operation, folder_recovery=False, master_open=False):
+    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
@@ -268,6 +271,7 @@ class App:
         self.ordinary_button.configure(state="disabled")
         self.package_button.configure(state="disabled")
         self.verify_package_button.configure(state="disabled")
+        self.approval_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -279,12 +283,12 @@ class App:
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
-        self.stop.configure(state="disabled" if folder_recovery or master_open else "normal")
+        self.stop.configure(state="disabled" if folder_recovery or master_open or approval_preview else "normal")
         self.status.set("Copying offline addon files. Existing records and files remain unchanged." if folder_recovery else "Reading selected records. Previous review remains unchanged until complete.")
         def worker():
             try:
                 result = operation()
-                self.events.put(("master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
+                self.events.put(("approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
@@ -308,6 +312,9 @@ class App:
                 self.status.set(value)
             elif kind == "folder_recovery":
                 self.status.set(value)
+            elif kind == "approval_preview":
+                self.status.set("Exact review checked. Inspect the staging-only confirmation.")
+                self.confirm_approval(value)
             elif kind == "master_open":
                 rows, drafts, revision, self.master_parent = value
                 self.records, self.drafts = rows, drafts
@@ -496,6 +503,56 @@ class App:
             result=review_package.verify(path)
             return f"Review ZIP integrity verified: {result['files']} files. This is not authenticity or installation approval."
         self.launch(work,folder_recovery=True)
+
+    def inspect_approval(self):
+        if self.busy:
+            return
+        paths=[]
+        for title,pattern in (("Choose private master revision","*.nqmaster.json"),
+                              ("Choose exact review ZIP","*.nqreview.zip"),
+                              ("Choose matching M0 validation log","*.log *.txt")):
+            value=filedialog.askopenfilename(parent=self.root,title=title,filetypes=[("Required file",pattern)])
+            if not value:
+                return
+            paths.append(value)
+        def work():
+            return paths,approval.inspect(*paths)
+        self.launch(work,approval_preview=True)
+
+    def confirm_approval(self,value):
+        paths,binding=value
+        window=tk.Toplevel(self.root)
+        window.title("Isolated compiler staging confirmation")
+        window.geometry("780x600")
+        window.transient(self.root)
+        window.grab_set()
+        ttk.Label(window,text="Review the exact bound records. This is not permission to install, release or activate the addon.",wraplength=720).pack(padx=12,pady=8)
+        body=ttk.Frame(window);body.pack(fill="both",expand=True,padx=12,pady=8)
+        area=tk.Text(body,wrap="word",font=("Segoe UI",11))
+        scroll=ttk.Scrollbar(body,command=area.yview);area.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y");area.pack(fill="both",expand=True)
+        lines=[f"Master revision {binding['masterRevision']}", ""]
+        lines.extend(f"{r['id']} — {r['title']}" for r in binding["records"])
+        lines.extend(["","Exact review ZIP SHA256:",binding["reviewZipSha256"],
+                      "Candidate SHA256:",binding["candidateSha256"],
+                      "Master SHA256:",binding["masterSha256"],
+                      "Selected evidence SHA256:",binding["evidenceSha256"],"",
+                      "Compiler, source/marker, progression and native validation remain outstanding.",
+                      "Local receipt is not an authenticated signature. Keep private."])
+        area.insert("1.0",chr(10).join(lines));area.configure(state="disabled")
+        def confirm():
+            target=filedialog.asksaveasfilename(parent=window,defaultextension=approval.SUFFIX,
+                initialfile="staging.nqapproval.json",filetypes=[("Staging receipt","*.nqapproval.json")])
+            if not target:
+                return
+            window.destroy()
+            def work():
+                approval.save(target,*paths,confirmed_binding=binding)
+                return "Exact local staging receipt saved. Compiler and installation approvals remain pending."
+            self.launch(work,folder_recovery=True)
+        actions=ttk.Frame(window);actions.pack(fill="x",padx=12,pady=8)
+        ttk.Button(actions,text="Confirm isolated staging only",command=confirm).pack(side="left")
+        ttk.Button(actions,text="Cancel",command=window.destroy).pack(side="right")
 
     def backup_file(self):
         if self.busy:
@@ -738,6 +795,7 @@ class App:
         self.ordinary_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.package_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.verify_package_button.configure(state="disabled" if self.busy else "normal")
+        self.approval_button.configure(state="disabled" if self.busy else "normal")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
