@@ -9,6 +9,7 @@ from quest_manager_review import (ADDON_FIELDS, EXCLUDED, LINKS, MAX_BATCH,
 
 from quest_manager_dependencies import collect, TABLES as DEPENDENCY_TABLES
 from quest_manager_conditions import collect_conditions
+import quest_manager_chains as chains
 
 MAX_ROWS = 2000
 
@@ -87,7 +88,7 @@ def strict_driver_connection(profile):
                          cursorclass=DictCursor)
 
 
-def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_connection):
+def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_connection, *, discover_chain=False):
     profile.validate()
     if (not ids or len(ids) > MAX_BATCH
             or any(type(i) is not int or not 1 <= i <= MAX_ID for i in ids)):
@@ -133,6 +134,11 @@ def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_conn
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         cursor.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         in_transaction = True
+        seeds=tuple(ids);edges=[]
+        if discover_chain:
+            stage="linked quest discovery"
+            ids,edges=chains.discover(ids,query)
+            wanted=[i for i in ids if i not in EXCLUDED]
         placeholders = ",".join(["%s"] * len(wanted))
         seen = set()
         quests, addons = {}, {}
@@ -171,6 +177,7 @@ def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_conn
         stage = "direct quest-offer conditions"
         collect_conditions(records, query)
         check_cancel()
+        if discover_chain: chains.attach(records,seeds,edges)
         return records
     except ReviewError:
         raise

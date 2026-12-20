@@ -50,7 +50,8 @@ def sql_fixture():
           RequiredNpcOrGo1=7, RequiredNpcOrGoCount1=8,
           RequiredNpcOrGo2=-7, RequiredNpcOrGoCount2=2,
           RequiredItemId1=7, RequiredItemCount1=3, StartItem=7))
-    table("quest_template_addon", ADDON_FIELDS, {"ID": 2001})
+    table("quest_template_addon", ADDON_FIELDS + ("BreadcrumbForQuestId",), {"ID": 2001, "NextQuestID": 2002})
+    out.append("INSERT INTO quest_template_addon VALUES (2002,0,0,-2001,0,0,0,0,0),(2003,0,0,0,0,0,0,0,2002),(66001,0,0,2002,999,0,0,0,0);")
     for name in LINKS:
         table(name, ("id", "quest"), {"id": 7, "quest": 2001}
               if name in ("creature_queststarter", "gameobject_questender") else {})
@@ -152,6 +153,11 @@ def main():
             and evidence["rows"][0]["progressionQuestId"] == 66012
             and evidence["rows"][0]["rewardedRequired"] is False, "Condition evidence mismatch")
     print("NQ_MANAGER_REAL_CONDITIONS_PASS")
+    chain=read_world(profile,[2001],discover_chain=True)
+    require([r["id"] for r in chain]==[2001,2002,2003,66001],"Bounded chain discovery mismatch")
+    require(chain[0]["chainEvidence"]["seed"] and any(e["rawValue"]==-2001 for e in chain[0]["chainEvidence"]["links"]),"Signed predecessor evidence missing")
+    require(chain[1]["status"]=="Unverified" and chain[-1]["status"]=="Excluded","Missing/protected linked row mishandled")
+    print("NQ_MANAGER_REAL_CHAIN_DISCOVERY_PASS")
     print("NQ_MANAGER_REAL_TLS_READ_PASS")
     rejected(lambda: read_world(replace(profile, host="127.0.0.1"), [2001]), "connect")
     print("NQ_MANAGER_WRONG_HOST_REJECT_PASS")

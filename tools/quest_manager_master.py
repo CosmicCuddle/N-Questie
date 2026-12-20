@@ -15,7 +15,7 @@ SUFFIX = ".nqmaster.json"
 MAX_BYTES = 128 * 1024 * 1024
 MAX_RECORDS = 20000
 REVIEW_KEYS = {"id", "name", "status", "source", "addon", "relationships", "objectives",
-               "issues", "dependencies", "lootEvidence", "conditionEvidence", "mapEvidence"}
+               "issues", "dependencies", "lootEvidence", "conditionEvidence", "mapEvidence", "chainEvidence"}
 
 def entry(row, fields=None):
     if not isinstance(row, dict) or not set(row).issubset(REVIEW_KEYS):

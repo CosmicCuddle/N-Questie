@@ -242,7 +242,9 @@ class App:
         ttk.Checkbutton(dialog, text="Save / replace connection after successful review (Windows protected)",
                         variable=remember, state=profile_state).grid(row=8, column=0, columnspan=3,
                                                                       sticky="w", padx=12, pady=6)
-        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=9, column=0, columnspan=3, padx=12, pady=8)
+        discover_chain = tk.BooleanVar(value=False)
+        ttk.Checkbutton(dialog, text="Discover linked quests (up to 100, read-only)", variable=discover_chain).grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
+        ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=10, column=0, columnspan=3, padx=12, pady=8)
         def submit():
             try:
                 data = {key: entry.get() for key, entry in values.items()}
@@ -263,15 +265,16 @@ class App:
             loaded[0] = None
             values["password"].delete(0, "end")
             dbc_path = dbc.get().strip()
+            follow_links = discover_chain.get()
             dialog.destroy()
             def operation():
-                records = read_world(profile, ids, self.cancel.is_set)
+                records = read_world(profile, ids, self.cancel.is_set, discover_chain=follow_links)
                 if dbc_path:
                     attach_map_evidence(records, dbc_path, self.cancel.is_set)
                 return records
             self.launch(operation)
-        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=10, column=1, pady=12)
-        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=10, column=0, pady=12)
+        ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=11, column=1, pady=12)
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=11, column=0, pady=12)
 
     def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False):
         self.busy = True

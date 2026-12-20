@@ -26,6 +26,8 @@ def convert(row):
     qid = row["id"]
     if qid in PROTECTED:
         raise ReviewError(f"Quest {qid} requires its established dedicated path.")
+    if row.get("chainEvidence",{}).get("links"):
+        raise ReviewError("Linked quest requires dedicated chain review before ordinary generation.")
     fields = original(row)
     draft(row, fields)
     src, addon = row["source"], row.get("addon")
