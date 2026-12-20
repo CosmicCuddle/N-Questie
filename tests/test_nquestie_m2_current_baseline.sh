@@ -148,6 +148,60 @@ for dir in a b; do
 done
 cat "$T/a.counts"
 echo "NQ_CURRENT_M2_OBJECTIVE_AGGREGATES_PASS supported=8406 unsupported=758 refs=801"
+# Current-baseline negative cases: dedicated private scratch paths only.
+mkdir -m 700 "$T/guards" "$T/guards/real"
+mkdir -m 755 "$T/open"
+printf 'preserve\n' >"$T/guards/keep"
+chmod 600 "$T/guards/keep"
+ln -s "$T/guards/keep" "$T/guards/link"
+ln -s "$T/guards/absent" "$T/guards/dangling"
+ln -s "$T/guards/real" "$T/guards/alias"
+guard_snapshot() {
+    find "$T/guards" "$T/open" -printf '%p %y %s %T@ %m %l\n' | LC_ALL=C sort
+    sha256sum "$T/guards/keep"
+}
+guard_snapshot >"$T/guards.before"
+refuse_before_compile() {
+    local label="$1" expected="$2"
+    shift 2
+    if run "$@" >"$T/guard.out" 2>"$T/guard.err"; then
+        echo "Unexpected acceptance: $label" >&2; exit 1
+    fi
+    grep -Fq "$expected" "$T/guard.err"
+    if grep -Fq 'PASS: 673 checks' "$T/guard.err"; then
+        echo "Guard ran after baseline validation: $label" >&2; exit 1
+    fi
+    guard_snapshot >"$T/guards.after"
+    cmp "$T/guards.before" "$T/guards.after"
+    echo "NQ_CURRENT_M2_REFUSED $label"
+}
+out="$T/guards/v2.lua"
+refuse_before_compile schema-without-path 'NQ_EXPORT_SCHEMA_VERSION given without NQ_EXPORT_V2_OUT' NQ_EXPORT_SCHEMA_VERSION=2
+refuse_before_compile path-without-schema 'NQ_EXPORT_V2_OUT given without NQ_EXPORT_SCHEMA_VERSION=2' NQ_EXPORT_V2_OUT="$out"
+refuse_before_compile schema-1 'NQ_EXPORT_SCHEMA_VERSION must be 2' NQ_EXPORT_SCHEMA_VERSION=1 NQ_EXPORT_V2_OUT="$out"
+refuse_before_compile schema-3 'NQ_EXPORT_SCHEMA_VERSION must be 2' NQ_EXPORT_SCHEMA_VERSION=3 NQ_EXPORT_V2_OUT="$out"
+refuse_before_compile relative-path 'must be absolute' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT=v2.lua
+refuse_before_compile parent-segment '. or .. segments' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/../guards/v2.lua"
+refuse_before_compile non-plain-name 'file name must be plain' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/a b.lua"
+refuse_before_compile missing-directory 'does not exist' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/none/v2.lua"
+for mode in "NQ_EXPORT_EFFECTIVE_OUT=$T/guards/e.lua" NQ_EXPORT_QUESTS=1203 "NQ_EXPORT_SELECTION=$T/guards/s.lua" NQ_EXPORT_FORCE=1 \
+            "NQ_COVERAGE_MANIFEST_OUT=$T/guards/m.lua" "NQ_COVERAGE_AGGREGATE_OUT=$T/guards/a.txt" NQ_V2_ROUNDTRIP=1 \
+            "NQ_V2_VERIFY_IN=$T/guards/x.lua" NQ_VALIDATE_FIXTURE=tests/fixtures/validate335/missing_quest.lua; do
+    refuse_before_compile "conflict-${mode%%=*}" 'not allowed together with' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$out" "$mode"
+done
+refuse_before_compile skip-compile 'needs the compiled database' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$out" NQ_VALIDATE_SKIP_COMPILE=1
+refuse_before_compile open-directory 'chmod 700' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/open/v2.lua"
+refuse_before_compile existing-file 'already exists' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/keep"
+refuse_before_compile final-symlink 'already exists or is a symlink' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/link"
+refuse_before_compile dangling-symlink 'already exists or is a symlink' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/dangling"
+refuse_before_compile symlink-directory 'contains a symlink' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/alias/v2.lua"
+refuse_before_compile inside-checkout 'inside the public checkout' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$(pwd -P)/tests/v2.lua"
+refuse_before_compile verify-relative 'must be absolute' NQ_V2_VERIFY_IN=v2.lua
+refuse_before_compile verify-skip-compile 'needs the compiled database' NQ_V2_VERIFY_IN="$T/guards/keep" NQ_VALIDATE_SKIP_COMPILE=1
+refuse_before_compile verify-roundtrip-conflict 'not allowed together with NQ_V2_VERIFY_IN' NQ_V2_VERIFY_IN="$T/guards/keep" NQ_V2_ROUNDTRIP=1
+# Absence of the mandatory level assertion must also fail before M0.
+refuse_before_compile missing-level-assertion 'NQ_VALIDATE_EXPECT_LEVEL_COUNT must be set' NQ_VALIDATE_EXPECT_LEVEL_COUNT= NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$out"
+echo "NQ_CURRENT_M2_PREFLIGHT_REFUSALS_PASS cases=28"
 snapshot >"$T/after"
 cmp "$T/before" "$T/after"
 test -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)"
