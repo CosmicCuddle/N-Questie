@@ -190,7 +190,8 @@ def exercise(app):
         app.drafts.clear();app.show()
         pinned={"checkout":str(folder),"git":inputs[4],"lua":inputs[5],"revision":"a"*40,
                 "gitSha256":"b"*64,"luaSha256":"c"*64}
-        with (patch("quest_manager_toolchain.load",return_value=pinned) as load_setup,
+        with (patch("quest_manager_bundled.locate",return_value=None),
+              patch("quest_manager_toolchain.load",return_value=pinned) as load_setup,
               patch("quest_manager_toolchain.validate",return_value=(str(folder),inputs[4],inputs[5])),
               patch("quest_manager_toolchain.capture",return_value=pinned),
               patch("quest_manager_stage.prepare_guided",side_effect=ReviewError("Synthetic guided preparation refusal")) as runner,
@@ -210,4 +211,20 @@ def exercise(app):
             forget_setup.assert_called_once_with()
             assert app.guided_settings is None and not app.guided_remember
         print("NQ_MANAGER_GUI_SAVED_COMPILER_PASS reused=1 reset=1 setupDialogs=0")
+        embedded={"checkout":str(folder),"lua":inputs[5],"baselineSha256":"a"*64,"compilerSha256":"b"*64}
+        with (patch("quest_manager_bundled.locate",return_value=embedded),
+              patch("quest_manager_bundled.recheck"),
+              patch("quest_manager_toolchain.load") as load_setup,
+              patch("quest_manager_stage.prepare_guided",side_effect=ReviewError("Synthetic portable preparation refusal")) as runner,
+              patch("tkinter.filedialog.askdirectory") as choose_checkout,
+              patch("tkinter.filedialog.askopenfilename") as choose_tool,
+              patch("tkinter.filedialog.asksaveasfilename",return_value=str(target)),
+              patch("tkinter.messagebox.askyesno",return_value=True)):
+            app.guided_button.invoke()
+            await_review(app)
+            load_setup.assert_not_called();choose_checkout.assert_not_called();choose_tool.assert_not_called()
+            runner.assert_called_once_with(app.records,repo=str(folder),lua_exe=inputs[5],baseline_sha="a"*64)
+            assert app.status.get()=="Synthetic portable preparation refusal" and not target.exists()
+        print("NQ_MANAGER_GUI_BUNDLED_COMPILER_ROUTE_PASS setupDialogs=0")
+
 
