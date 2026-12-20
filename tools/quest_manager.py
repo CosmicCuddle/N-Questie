@@ -23,6 +23,7 @@ import quest_manager_package as review_package
 import quest_manager_approval as approval
 import quest_manager_stage as compiler_stage
 import quest_manager_test_bundle as test_bundle
+import quest_manager_toolchain as toolchain
 
 
 class App:
@@ -40,6 +41,7 @@ class App:
         self.pending_profile = None
         self.master_parent = None
         self.guided_settings = None
+        self.guided_remember = False
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
         self.status = tk.StringVar(value="Enter quest IDs, then read your world database or choose an offline export.")
@@ -77,6 +79,8 @@ class App:
         self.direct.pack(side="left", padx=(8, 0))
         self.catalogue_button = ttk.Button(advanced,text="Scan catalogue",command=self.start_catalogue)
         self.catalogue_button.pack(anchor="w",pady=(0,4))
+        self.reset_compiler_button=ttk.Button(advanced,text="Forget / change compiler setup",command=self.reset_guided_setup)
+        self.reset_compiler_button.pack(anchor="w",pady=(0,4))
         self.edit = ttk.Button(buttons, text="Edit selected quest", command=self.edit_selected, state="disabled")
         self.edit.pack(side="left", padx=8)
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
@@ -444,6 +448,7 @@ class App:
         self.approval_button.configure(state="disabled")
         self.compiler_button.configure(state="disabled")
         self.guided_button.configure(state="disabled")
+        self.reset_compiler_button.configure(state="disabled")
         self.test_bundle_button.configure(state="disabled")
         self.verify_test_button.configure(state="disabled")
         self.recover_test_button.configure(state="disabled")
@@ -743,10 +748,30 @@ class App:
         ttk.Button(actions,text="Confirm isolated staging only",command=confirm).pack(side="left")
         ttk.Button(actions,text="Cancel",command=window.destroy).pack(side="right")
 
+    def reset_guided_setup(self):
+        if self.busy:return
+        if not messagebox.askyesno("Change compiler setup","Forget the current and saved compiler configuration? No files or tools will be removed.",parent=self.root):return
+        if profiles.supported():
+            try:toolchain.forget()
+            except ReviewError as error:
+                self.status.set(str(error));return
+        self.guided_settings=None;self.guided_remember=False
+        self.status.set("Compiler setup forgotten. Choose trusted tools next time you prepare an update.")
+
     def start_guided(self):
         if self.busy or not self.records or len(self.drafts): return
-        if self.guided_settings is None:
-            checkout=filedialog.askdirectory(parent=self.root,title="One-time session setup: trusted N-Questie development Git checkout",mustexist=True)
+        if self.guided_settings is None and profiles.supported():
+            try:
+                self.guided_settings=toolchain.load()
+                self.guided_remember=self.guided_settings is not None
+            except ReviewError as error:
+                self.status.set(str(error))
+                messagebox.showwarning("Saved compiler setup",str(error)+" Use Advanced tools → Forget / change compiler setup to reset it.",parent=self.root)
+                return
+        settings=self.guided_settings
+        remember=self.guided_remember
+        if settings is None:
+            checkout=filedialog.askdirectory(parent=self.root,title="One-time setup: trusted N-Questie development Git checkout",mustexist=True)
             if not checkout: return
             import os
             pattern="*.exe" if os.name=="nt" else "*"
@@ -758,16 +783,33 @@ class App:
                     if not selected: return
                 paths.append(selected)
             if not messagebox.askyesno("Trusted compiler setup","Use these trusted local tools and checkout to compile a disposable development copy? No server or live addon writes.",parent=self.root): return
-            self.guided_settings=(checkout,*paths)
-        checkout,git_path,lua_path=self.guided_settings
+            remember=profiles.supported() and messagebox.askyesno("Remember compiler setup","Remember the verified compiler paths and exact checkout revision on this Windows account after successful preparation? You can change them from Advanced tools.",parent=self.root)
+            checkout,git_path,lua_path=toolchain.paths(checkout,*paths)
+        else:
+            try:checkout,git_path,lua_path=toolchain.validate(settings)
+            except ReviewError as error:
+                self.status.set(str(error));return
         target=filedialog.asksaveasfilename(parent=self.root,defaultextension=test_bundle.SUFFIX,initialfile="N-Questie-update.nqtest.zip",filetypes=[("Private test bundle","*.nqtest.zip")])
         if not target: return
         if not messagebox.askyesno("Prepare test update",f"Analyse and compile the {len(self.records)} imported quests? Technical intermediate files will be managed automatically. Existing, protected or unsupported quests will be listed separately and never silently overwritten. No installation or release approval.",parent=self.root): return
         import copy
         records=copy.deepcopy(self.records)
         def work():
+            pinned=toolchain.capture(checkout,git_path,lua_path)
+            if settings is not None and pinned!=settings:
+                raise ReviewError("Compiler setup or checkout changed. Use Advanced tools to reset and confirm it again.")
             workspace,paths,report=compiler_stage.prepare_guided(records,repo=checkout,git_exe=git_path,lua_exe=lua_path)
-            return (paths,checkout,git_path,lua_path,target,report,workspace)
+            try:
+                if toolchain.capture(checkout,git_path,lua_path)!=pinned:
+                    raise ReviewError("Compiler setup changed during preparation.")
+                if remember and settings is None:
+                    try:toolchain.save(pinned)
+                    except ReviewError:report["guidedSetupWarning"]="Preparation succeeded, but compiler setup could not be saved."
+                report["guidedSetup"]=pinned
+                report["guidedRemember"]=remember
+                return (paths,checkout,git_path,lua_path,target,report,workspace)
+            except BaseException:
+                workspace.cleanup();raise
         self.launch(work,folder_recovery=True,marker_preview=True)
         self.status.set("Preparing review, validation and rollback automatically. Private test only.")
 
@@ -828,6 +870,9 @@ class App:
     def show_guided_results(self,value):
         report=value[5];workspace=value[6]
         outcomes=report["guidedOutcomes"]
+        if report.get("guidedSetup"):
+            self.guided_settings=report["guidedSetup"]
+            self.guided_remember=report.get("guidedRemember",False)
         dialog=tk.Toplevel(self.root)
         dialog.title("Imported quest results")
         dialog.geometry("900x620");dialog.minsize(680,460)
@@ -836,6 +881,8 @@ class App:
         ttk.Label(dialog,text=f"{len(outcomes)} requested quests • {count} supported additions",
                   font=("Segoe UI",14,"bold")).pack(anchor="w",padx=12,pady=(12,4))
         ttk.Label(dialog,text="Review supported additions and database title corrections together. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
+        if report.get("guidedSetupWarning"):
+            ttk.Label(dialog,text=report["guidedSetupWarning"],wraplength=800).pack(anchor="w",padx=12,pady=4)
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
         tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
         for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
@@ -1252,6 +1299,7 @@ class App:
         self.approval_button.configure(state="disabled" if self.busy else "normal")
         self.compiler_button.configure(state="disabled" if self.busy else "normal")
         self.guided_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
+        self.reset_compiler_button.configure(state="disabled" if self.busy else "normal")
         self.test_bundle_button.configure(state="disabled" if self.busy else "normal")
         self.verify_test_button.configure(state="disabled" if self.busy else "normal")
         self.recover_test_button.configure(state="disabled" if self.busy else "normal")
