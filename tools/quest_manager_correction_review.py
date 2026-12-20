@@ -2,6 +2,8 @@
 An exclusion is a request, not a deletion or a dynamic progression rule.
 """
 from pathlib import Path
+import json
+from quest_manager_draft_file import _unique
 from quest_manager_master import load
 from quest_manager_effective_titles import read_index
 from quest_manager_generate import lua_title
@@ -53,3 +55,17 @@ def save(path,master,evidence,ids,*,mode,reason,expected):
     if proposal!=expected: raise ReviewError("Source or evidence changed since review; inspect again.")
     publish(target,json_bytes(proposal))
     return proposal
+
+def verify_saved(path,master,evidence):
+    """Recompute from trusted reviewed inputs rather than execute saved content."""
+    try:
+        with Path(path).open("rb") as stream: raw=stream.read(8*1024*1024+1)
+        if not raw or len(raw)>8*1024*1024: raise ReviewError("Invalid correction proposal size.")
+        doc=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique)
+        ids=[r["id"] for r in doc["records"]]
+        expected=prepare(master,evidence,ids,mode=doc["mode"],reason=doc["reason"])
+        if doc!=expected: raise ReviewError("Saved correction proposal differs from exact reviewed inputs.")
+        return expected,hash_bytes(raw)
+    except ReviewError: raise
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError,OverflowError):
+        raise ReviewError("Unable to verify private correction proposal.") from None
