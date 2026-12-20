@@ -22,9 +22,9 @@ class DependencyTests(unittest.TestCase):
             if "FROM item_template" in sql and "startquest IN" in sql:
                 return [{"entry": 9, "name": "Starts quest", "startquest": 101}]
             if "FROM item_template" in sql:
-                return [{"entry": i, "name": "Item", "startquest": 101 if i == 9 else 0} for i in params]
+                return [{"entry": i, "name": "Item", "startquest": 101 if i == 9 else 0, "class":12, "subclass":0} for i in params]
             if "FROM creature_template" in sql:
-                return [{"entry": 7, "name": "NPC", "lootid": 12}]
+                return [{"entry": 7, "name": "NPC", "lootid": 12, "minlevel":10, "maxlevel":12, "rank":1, "faction":35, "npcflag":2}]
             if "FROM gameobject_template" in sql:
                 return [{"entry": 7, "name": "Object", "type": 3}]
             if "FROM creature WHERE" in sql:
@@ -38,6 +38,13 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(set(entities), {("npc", 7), ("gameobject", 7), ("item", 7),
                                           ("item", 8), ("item", 9)})
         self.assertIn({"type": "item", "id": 9}, result["relationships"]["starts"])
+        self.assertEqual(entities["npc", 7]["template"]["minlevel"], 10)
+        self.assertEqual(entities["npc", 7]["template"]["maxlevel"], 12)
+        self.assertEqual(entities["npc", 7]["template"]["rank"], 1)
+        self.assertEqual(entities["npc", 7]["template"]["faction"], 35)
+        self.assertEqual(entities["npc", 7]["template"]["npcflag"], 2)
+        self.assertEqual(entities["item", 7]["template"]["class"], 12)
+        self.assertEqual(entities["item", 7]["template"]["subclass"], 0)
         self.assertEqual(entities["npc", 7]["spawns"][0]["raw"]["id2"], 7)
         self.assertEqual(entities["npc", 7]["spawns"][0]["raw"]["zoneId"], 1)
         self.assertEqual(entities["gameobject", 7]["spawns"][0]["raw"]["guid"], 22)
@@ -56,7 +63,7 @@ class DependencyTests(unittest.TestCase):
     def test_nonfinite_coordinates(self):
         def query(sql, params):
             if "FROM creature_template" in sql:
-                return [{"entry": 7, "name": "NPC", "lootid": 0}]
+                return [{"entry": 7, "name": "NPC", "lootid": 0, "minlevel":10, "maxlevel":12, "rank":0, "faction":35, "npcflag":0}]
             if "FROM creature WHERE" in sql:
                 return [dict(dict.fromkeys(SPAWN_FIELDS, 1), guid=1, id1=7, id2=0,
                              id3=0, position_x=float("inf"))]
