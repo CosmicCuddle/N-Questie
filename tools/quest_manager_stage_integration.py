@@ -8,7 +8,7 @@ from quest_manager_editor import Drafts
 from quest_manager_master import save as save_master
 from quest_manager_approval import inspect, save as save_approval
 from quest_manager_stage import compile_review
-from quest_manager_test_bundle import verify, recover, STAGED, ROLLBACK, DATA
+from quest_manager_test_bundle import verify, recover, STAGED, ROLLBACK, DATA, CORRECTION
 import zipfile
 from test_quest_manager_ordinary import fixture
 from test_quest_manager_coordinates import fixture as dbc_fixture
@@ -105,7 +105,8 @@ def main(log):
         # Repeat the exact receipt-bound compilation with the explicitly reviewed
         # marker on a starter/ender that also receives new reverse links.
         selection=[{"kind":"npc","id":197,"proposal":marker}]
-        combined=compile_review(receipt,master,package,log,repo=repo,marker_selection=selection)
+        combined_bundle=root/"combined.nqtest.zip"
+        combined=compile_review(receipt,master,package,log,repo=repo,marker_selection=selection,bundle_target=combined_bundle)
         assert combined["addedRecords"]==list(IDS) and combined["existingRecords"]==9164
         assert combined["protectedHiddenIds"]==1433 and not combined["installationApproved"]
         assert combined["markerStaging"]["selected"]==selection
@@ -116,6 +117,30 @@ def main(log):
         assert after["serverSpawns"][0]["status"]=="coordinate candidate matches"
         assert len(after["compiledPoints"])==len(marker["expectedOldPoints"])+1
         print("NQ_MANAGER_COMBINED_QUEST_MARKER_PASS added=3 markerEntities=1 existing=9164")
+        combined_verified=verify(combined_bundle)
+        assert combined_verified["runtimeFiles"]==574
+        assert combined_verified["changedFiles"]==sorted([DATA,CORRECTION])
+        assert not combined_verified["installationApproved"]
+        with zipfile.ZipFile(combined_bundle) as z:
+            for path in base.rglob("*"):
+                if not path.is_file(): continue
+                name=path.relative_to(base).as_posix()
+                original=path.read_bytes()
+                assert z.read(ROLLBACK+name)==original
+                candidate=z.read(STAGED+name)
+                if name in (DATA,CORRECTION):
+                    assert candidate.startswith(original) and len(candidate)>len(original)
+                else:
+                    assert candidate==original
+        for staged,prefix in ((False,ROLLBACK),(True,STAGED)):
+            destination=root/("combined-recovered-test" if staged else "combined-recovered-baseline")
+            recover(combined_bundle,destination,staged=staged)
+            with zipfile.ZipFile(combined_bundle) as z:
+                for path in base.rglob("*"):
+                    if path.is_file():
+                        name=path.relative_to(base).as_posix()
+                        assert (destination/"Questie-335"/name).read_bytes()==z.read(prefix+name)
+        print("NQ_MANAGER_COMBINED_BUNDLE_RECOVERY_PASS filesPerCopy=574 changed=2 copies=2")
 
         print("NQ_MANAGER_COMPILED_SOURCE_MARKER_REVIEW_PASS")
         print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
