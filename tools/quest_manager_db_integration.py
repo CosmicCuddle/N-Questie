@@ -129,15 +129,25 @@ def main():
              '{{index .Config.Labels "nq.fixture"}}', name], text=True).strip()
     require(label == "true", "Not a disposable manager fixture")
     command = ["docker", "exec", "-i", name, "mysql", "-uroot", "-pfixture-only-root"]
+    # The official image starts a temporary socket-only MySQL instance
+    # during initialization. Socket SELECT 1 can succeed before shutdown.
+    # Wait for the final TCP listener instead, then seed exactly once.
     for _ in range(60):
-        test = subprocess.run(command + ["-e", "SELECT 1"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL)
+        test = subprocess.run(command + ["--protocol=TCP", "--host=127.0.0.1", "-e", "SELECT 1"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         if test.returncode == 0:
             break
         time.sleep(2)
     else:
-        raise AssertionError("Disposable database did not initialise")
-    subprocess.run(command, input=sql_fixture(), text=True, check=True, capture_output=True)
+        raise AssertionError("Disposable database final TCP listener did not initialise")
+    result = subprocess.run(command, input=sql_fixture(), text=True, capture_output=True, timeout=60)
+    if result.returncode:
+        # Only report the numeric MySQL error/line, never SQL or credentials.
+        import re
+        error = re.search(r"ERROR (\d+)(?: \([A-Z0-9]+\))?(?: at line (\d+))?", result.stderr)
+        detail = ("MySQL error " + error[1] + " at fixture line " + (error[2] or "unknown")) if error else "No numeric MySQL error"
+        raise AssertionError("Disposable database seed failed: " + detail)
+    print("NQ_MANAGER_FINAL_TCP_FIXTURE_READY")
     ca = str(Path(os.environ["RUNNER_TEMP"]) / "nq-manager-certs" / "ca.pem")
     profile = ConnectionInput("localhost", 33306, "world_test", "fixture_reader",
                               ca, "fixture-only-reader")
