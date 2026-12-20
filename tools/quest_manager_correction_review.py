@@ -15,7 +15,7 @@ from quest_manager_package import json_bytes, hash_bytes
 SUFFIX=".nqcorrection.json"
 
 def prepare(master,evidence,ids,*,mode="title",reason=""):
-    if mode not in ("title","exclusion") or not 1<=len(ids)<=MAX_BATCH or len(set(ids))!=len(ids) or any(type(q) is not int or not 1<=q<=MAX_ID for q in ids):
+    if mode not in ("title","source-title","exclusion") or not 1<=len(ids)<=MAX_BATCH or len(set(ids))!=len(ids) or any(type(q) is not int or not 1<=q<=MAX_ID for q in ids):
         raise ReviewError("Select 1–100 existing quest IDs and one review operation.")
     if not isinstance(reason,str) or not reason.strip() or len(reason.encode("utf-8"))>2048 or any(ord(c)<32 for c in reason):
         raise ReviewError("Enter a brief explicit reason for this proposal.")
@@ -27,7 +27,7 @@ def prepare(master,evidence,ids,*,mode="title",reason=""):
         if qid in PROTECTED or qid in EXCLUDED or qid in hidden or qid not in names or qid not in indexed:
             raise ReviewError(f"Quest {qid} is protected, hidden, missing or not reviewed in this master.")
         entry=indexed[qid];source=entry["sourceReview"]["source"];before=source["LogTitle"]
-        if names[qid]!=before: raise ReviewError(f"Quest {qid} effective title differs from reviewed source.")
+        if mode!="source-title" and names[qid]!=before: raise ReviewError(f"Quest {qid} effective title differs from reviewed source.")
         lua_title(before)
         changes=entry["proposedOverrides"]
         if entry["approvedOverrides"]: raise ReviewError("Established overrides require dedicated review.")
@@ -36,6 +36,14 @@ def prepare(master,evidence,ids,*,mode="title",reason=""):
                 raise ReviewError("Only an exact title-only draft is supported in this correction path.")
             after=changes["LogTitle"]["after"];lua_title(after)
             operation={"field":"name","expected":before,"replacement":after}
+        elif mode=="source-title":
+            if changes or entry["sourceReview"].get("status")!="Review required":
+                raise ReviewError("Database title correction requires an unmodified verified source review.")
+            expected=names[qid]
+            lua_title(expected)
+            if expected==before:
+                raise ReviewError("Database title already matches compiled Questie.")
+            operation={"field":"name","expected":expected,"replacement":before}
         else:
             if changes: raise ReviewError("Exclude separately from pending edits.")
             operation={"field":"staticVisibility","expected":"present and not statically hidden","replacement":"proposed exclusion"}
