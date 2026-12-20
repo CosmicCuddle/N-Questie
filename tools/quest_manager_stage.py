@@ -174,10 +174,11 @@ def run_compile(root,log,lua):
     except (OSError,subprocess.SubprocessError):
         raise ReviewError("Trusted Lua 5.1/bit32 compiler unavailable or timed out.") from None
 
-def compare(base,staged,rows,plan):
+def compare(base,staged,rows,plan,title_changes=None):
     names,hidden,structure,levels,relations,_=base
     nn,nh,ns,nl,nr,_=staged
-    if set(nn)!=set(names)|set(rows) or nh!=hidden or any(nn[q]!=names[q] or ns[q]!=structure[q] or nl[q]!=levels[q] for q in names):
+    expected_names=dict(names);expected_names.update(title_changes or {})
+    if set(nn)!=set(names)|set(rows) or nh!=hidden or any(nn[q]!=expected_names[q] or ns[q]!=structure[q] or nl[q]!=levels[q] for q in names):
         raise ReviewError("Existing compiled records, levels or blacklist changed.")
     if set(relations)!=set(plan) or set(nr)!=set(plan): raise ReviewError("Incomplete reverse link evidence.")
     for key,add in plan.items():
@@ -196,7 +197,7 @@ def compare(base,staged,rows,plan):
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
-def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None,marker_selection=None):
+def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None,marker_selection=None,title_review=None):
     if bundle_target is not None: bundle_target=test_bundle.target_path(bundle_target)
     repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
     if any(p.casefold() in ("addons","wtf") for p in repo.parts): raise ReviewError("Choose a separate trusted development checkout.")
@@ -213,8 +214,29 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
     if original[-1]!=binding["evidenceSha256"]: raise ReviewError("Selected evidence changed.")
     rows={r["id"]:convert(r)[0] for r in selected};plan=relation_plan(rows)
     source_plan=source_audit.plan(selected)
+    title_binding=None;title_records=[];title_changes={}
+    if title_review is not None:
+        from quest_manager_correction_stage import inspect as inspect_titles
+        from quest_manager_generate import guarded_pairs,lua_title
+        if not isinstance(title_review,dict) or set(title_review)!={"inputs","binding"} or not isinstance(title_review["inputs"],list) or len(title_review["inputs"])!=3:
+            raise ReviewError("Invalid reviewed title inputs.")
+        if Path(title_review["inputs"][2]).resolve()!=Path(evidence).resolve():
+            raise ReviewError("Title and new quest reviews require the same baseline evidence.")
+        title_binding=inspect_titles(*title_review["inputs"],repo,git_exe)
+        if title_binding!=title_review["binding"] or title_binding["proposal"]["mode"]!="source-title":
+            raise ReviewError("Title review changed or is not a database title proposal.")
+        title_records=title_binding["proposal"]["records"]
+        for record in title_records:
+            q=record["id"];op=record["operation"]
+            if q in rows or q in original[1] or q not in original[0] or original[0][q]!=op["expected"]:
+                raise ReviewError("Title correction overlaps or differs from reviewed baseline.")
+            title_changes[q]=op["replacement"]
     with tempfile.TemporaryDirectory(prefix="nq-receipt-compile-") as directory:
         root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding,git_exe)
+        if title_binding is not None:
+            checkout=title_binding["checkout"]
+            if checkout["revision"]!=revision or set(checkout["runtime"])!=set(expected) or any(sha_file(root/name)!=digest for name,digest in checkout["files"].items()):
+                raise ReviewError("Title review checkout differs from addition checkout.")
         preflight(lua_exe,root)
         original_data=(root/DATA).read_bytes()
         validator=(root/VALIDATOR).read_text(encoding="utf-8")
@@ -227,6 +249,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         marker_plans=marker_stage.select_reviewed(selected,base_sources,marker_selection) if marker_selection is not None else []
         marker_keys={(p["kind"],p["id"]) for p in marker_plans}
         rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
+        rules.extend(f"assert(ALLOWED.questData[{q}]==nil, 'protected title overlap'); ALLOWED.questData[{q}]={{[QK.name]=true}}" for q in title_changes)
         for kind,eid in sorted({(k,n) for k,n,_ in plan}|marker_keys):
             db="npcData" if kind=="npc" else "objectData"
             keys={"questStarts":10,"questEnds":11} if kind=="npc" else {"questStarts":2,"questEnds":3}
@@ -246,8 +269,13 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         staged_bytes=original_data+addition.encode("ascii")
         (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
         correction_bytes=None
-        if marker_plans:
+        if marker_plans or title_records:
             additions=[]
+            if title_records:
+                candidate=guarded_pairs([f"    [{r['id']}] = {{{lua_title(r['operation']['expected'])}, {lua_title(r['operation']['replacement'])}}}," for r in title_records])
+                additions.extend(["","-- ISOLATED reviewed database titles.","do","local candidate=(function()",candidate,"end)()",
+                    "QuestieCompat.RegisterCorrection('questData',function()", "local db=QuestieLoader:ImportModule('QuestieDB')",
+                    "local result,reason=candidate(db.questData,db.questKeys)","assert(result,reason)","return result","end)","end",""])
             for kind,db,keys in (("npc","npcData","npcKeys"),("gameobject","objectData","objectKeys")):
                 batch=[p for p in marker_plans if p["kind"]==kind]
                 if not batch: continue
@@ -259,7 +287,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             correction_bytes=(root/CORRECTION).read_bytes()+chr(10).join(additions).encode("ascii")
             (root/CORRECTION).write_bytes(correction_bytes)
         staged=run_compile(root,root/"staged.log",lua_exe)
-        compare(base,staged,rows,plan)
+        compare(base,staged,rows,plan,title_changes)
         staged_sources=source_audit.read(root/"staged.log",source_plan)
         expected_sources={key:dict(value) for key,value in base_sources.items()}
         for p in marker_plans:
@@ -271,6 +299,8 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             if correction_bytes is not None and name==CORRECTION.as_posix(): wanted=hash_bytes(correction_bytes)
             if sha_file(root/name)!=wanted or sha_file(repo/name)!=entry["sha256"]: raise ReviewError("Unexpected runtime file change.")
         if verify_receipt(receipt,master,package,evidence)!=binding: raise ReviewError("Bound inputs changed.")
+        if title_binding is not None and inspect_titles(*title_review["inputs"],repo,git_exe)!=title_binding:
+            raise ReviewError("Bound title inputs changed.")
         result={"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
                 "compilerValidation":"passed-isolated","baselineCompiledSha256":base[-1],"stagedCompiledSha256":staged[-1],
                 "stagedCustomDataSha256":hash_bytes(staged_bytes),"baselineRuntimeSha256":hash_bytes(json_bytes({name:entry["sha256"] for name,entry in expected.items()})),"existingRecords":len(base[0]),
@@ -281,6 +311,9 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         if marker_plans:
             result["markerStaging"]={"status":"passed-isolated","selected":[{"kind":p["kind"],"id":p["id"],"proposal":p["proposal"]} for p in marker_plans],
                                      "stagedCorrectionSha256":hash_bytes(correction_bytes),"nativeValidation":"pending","installationApproved":False}
+        if title_records:
+            result["titleStaging"]={"status":"passed-isolated","binding":title_binding,"changedIds":sorted(title_changes),
+                                    "stagedCorrectionSha256":hash_bytes(correction_bytes),"nativeValidation":"pending","installationApproved":False}
         if bundle_target is not None:
             test_bundle.build(bundle_target,root,repo,expected,result)
         return result
