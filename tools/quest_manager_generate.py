@@ -36,6 +36,10 @@ def generate(records, drafts):
         expected = lua_title(original(record)["LogTitle"])
         replacement = lua_title(candidate["fields"]["LogTitle"])
         rows.append(f"    [{qid}] = {{{expected}, {replacement}}},")
+    return guarded_pairs(rows)
+
+def guarded_pairs(rows):
+    """Internal Lua emitter; rows must already be bound to exact reviewed inputs."""
     lines = [
         "-- N-Questie review-only title correction candidate. NOT an active addon.",
         "-- Expected name is from reviewed world data; verify actual Questie data.",
