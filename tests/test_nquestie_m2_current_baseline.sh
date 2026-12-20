@@ -417,6 +417,74 @@ for id in 11142 10503; do
     test -z "$(ls -A "$T/v1-refusals")"
 done
 echo "NQ_CURRENT_M2_V1_SELECTED_PARITY_PASS quests=10 unsupportedRefusals=2"
+# Complete the outstanding V1 and coverage safety cases from the frozen
+# integration scripts, using only generated files in the private scratch area.
+mkdir -m 700 "$T/v1-guards" "$T/cov-guards"
+mkdir -m 755 "$T/v1-guards/open"
+cp "$T/v1-current/eff.lua" "$T/v1-original"
+v1_snapshot() {
+    find "$T/v1-guards" "$T/cov-guards" "$T/v1-current" -printf '%p %s %T@ %m\n' | LC_ALL=C sort
+    sha256sum "$T/v1-current/eff.lua"
+}
+refuse_export() {
+    local label="$1" expected="$2"; shift 2
+    v1_snapshot >"$T/export-guard.before"
+    if run "$@" >"$T/export-guard.out" 2>"$T/export-guard.err"; then
+        echo "Unexpected export acceptance: $label" >&2; exit 1
+    fi
+    grep -Fq "$expected" "$T/export-guard.err"
+    v1_snapshot >"$T/export-guard.after"
+    cmp "$T/export-guard.before" "$T/export-guard.after"
+    echo "NQ_CURRENT_M2_EXPORT_REFUSED $label"
+}
+v1out="$T/v1-guards/x.lua"
+covout="$T/cov-guards/m.lua"
+refuse_export existing-export 'exists' NQ_EXPORT_EFFECTIVE_OUT="$T/v1-current/eff.lua" NQ_EXPORT_QUESTS=1203
+cmp "$T/v1-current/eff.lua" "$T/v1-original"
+refuse_export duplicate-selection 'duplicate quest ID 1203' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203,1203
+refuse_export nonnumeric-selection 'not a quest ID' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203,abc
+refuse_export empty-selection 'exactly one of' NQ_EXPORT_EFFECTIVE_OUT="$v1out"
+refuse_export both-selections 'exactly one of' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203 NQ_EXPORT_SELECTION="$T/v1-guards/sel.lua"
+refuse_export selection-without-output 'without NQ_EXPORT_EFFECTIVE_OUT' NQ_EXPORT_QUESTS=1203
+refuse_export v1-missing-level-pin 'NQ_VALIDATE_EXPECT_LEVEL_COUNT must be set' NQ_VALIDATE_EXPECT_LEVEL_COUNT= NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203
+refuse_export v1-fault-fixture 'not allowed together with NQ_VALIDATE_FIXTURE' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203 NQ_VALIDATE_FIXTURE=tests/fixtures/validate335/missing_quest.lua
+refuse_export v1-skip-compile 'needs the compiled database' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203 NQ_VALIDATE_SKIP_COMPILE=1
+refuse_export v1-missing-directory 'does not exist' NQ_EXPORT_EFFECTIVE_OUT="$T/v1-guards/none/x.lua" NQ_EXPORT_QUESTS=1203
+refuse_export v1-open-directory 'chmod 700' NQ_EXPORT_EFFECTIVE_OUT="$T/v1-guards/open/x.lua" NQ_EXPORT_QUESTS=1203
+refuse_export invalid-selection-file 'selection file' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_SELECTION="$(pwd -P)/cli/validate-335.lua"
+refuse_export nonexistent-quest 'not in the compiled Questie database' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203,999999
+refuse_export unsupported-reputation 'reputation' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203,1036
+refuse_export mixed-unsupported 'quest 11142: refused, reasons: DUPLICATE_OBJECT,EXTRA_CREATURE_REF' NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203,11142
+refuse_export failed-m0 'FAILED' NQ_VALIDATE_EXPECT_LEVEL_COUNT=57 NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203
+refuse_export aggregate-without-manifest 'without NQ_COVERAGE_MANIFEST_OUT' NQ_COVERAGE_AGGREGATE_OUT="$T/cov-guards/a.txt"
+refuse_export coverage-with-export 'not allowed together with an effective export' NQ_COVERAGE_MANIFEST_OUT="$covout" NQ_EXPORT_EFFECTIVE_OUT="$v1out" NQ_EXPORT_QUESTS=1203
+refuse_export coverage-missing-level-pin 'NQ_VALIDATE_EXPECT_LEVEL_COUNT must be set' NQ_VALIDATE_EXPECT_LEVEL_COUNT= NQ_COVERAGE_MANIFEST_OUT="$covout"
+refuse_export coverage-skip-compile 'needs the compiled database' NQ_VALIDATE_SKIP_COMPILE=1 NQ_COVERAGE_MANIFEST_OUT="$covout"
+refuse_export coverage-same-path 'must differ' NQ_COVERAGE_MANIFEST_OUT="$covout" NQ_COVERAGE_AGGREGATE_OUT="$covout"
+# Positive selection-file and explicit replacement cases. Replacement is
+# confined to a disposable export created by this test, never owner data.
+NQ_SEL_OUT="$T/v1-guards/sel.lua" "$LUA" - <<'LUA'
+local X=dofile("tools/validation/EffectiveExport.lua")
+local I=dofile("tools/validation/InputSchema.lua")
+local f=assert(io.open("tests/fixtures/m2_input/valid_selected_quests.lua","rb"))
+local d=assert(I.ParseString(f:read("*a"))); f:close()
+d.quests={d.quests[1]}; d.provenance.questCount=1
+assert(d.quests[1].ID==1203)
+local out=assert(io.open(os.getenv("NQ_SEL_OUT"),"wb")); assert(out:write(X.Serialize(d))); out:close()
+LUA
+run NQ_EXPORT_EFFECTIVE_OUT="$T/v1-guards/fromsel.lua" NQ_EXPORT_SELECTION="$T/v1-guards/sel.lua" >"$T/fromsel.out" 2>"$T/fromsel.err"
+grep -Fq 'PASS: 673 checks' "$T/fromsel.err"
+grep -Fq 'effective export written: 1' "$T/fromsel.err"
+grep -Fq 'ID = 1203,' "$T/v1-guards/fromsel.lua"
+run NQ_EXPORT_FORCE=1 NQ_EXPORT_EFFECTIVE_OUT="$T/v1-current/eff.lua" NQ_EXPORT_QUESTS=1203 >"$T/force.out" 2>"$T/force.err"
+grep -Fq 'PASS: 673 checks' "$T/force.err"
+grep -Fq 'effective export written: 1' "$T/force.err"
+grep -Fq 'questCount = 1,' "$T/v1-current/eff.lua"
+grep -Fq 'ID = 1203,' "$T/v1-current/eff.lua"
+test "$(stat -c %a "$T/v1-current/eff.lua")" = 600
+test "$(ls -A "$T/v1-current")" = eff.lua
+test ! -e "$v1out" && test ! -e "$covout"
+echo "NQ_CURRENT_M2_V1_COVERAGE_ADDITIONAL_SAFETY_PASS"
 snapshot >"$T/after"
 cmp "$T/before" "$T/after"
 test -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)"
