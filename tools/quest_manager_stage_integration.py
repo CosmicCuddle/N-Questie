@@ -127,8 +127,13 @@ def main(log):
         itemrow["source"]["RequiredItemId1"]=new_item
         itemrow["dependencies"]=[e for e in itemrow["dependencies"] if e["type"]!="item" or e["id"]!=182]
         itemrow["dependencies"].append({"type":"item","id":new_item,"template":{"entry":new_item,"name":"Synthetic missing item","class":12,"subclass":0,"startquest":0},"spawns":[]})
-        owner=next(e for e in itemrow["dependencies"] if e["type"]=="npc" and e["id"]==6)
-        owner["template"]["lootid"]=6
+        # NPC 6 is both the kill objective of 920301 and the direct loot
+        # owner of 920302. Every record that names it must carry one coherent
+        # synthetic source template, or the shared-template guard refuses.
+        for shared in rows:
+            for owner in shared["dependencies"]:
+                if owner["type"]=="npc" and owner["id"]==6:
+                    owner["template"]["lootid"]=6
         itemrow["lootEvidence"]=[{"item":new_item,"candidates":[{"owner":{"type":"npc","id":6},"lootTemplate":6,
             "scope":"possible-static-loot","availability":"unverified","path":[{"table":"creature_loot_template","row":{
                 "Entry":6,"Item":new_item,"Reference":0,"Chance":100,"QuestRequired":1,"LootMode":1,"GroupId":0,"MinCount":1,"MaxCount":1}}]}]}]
