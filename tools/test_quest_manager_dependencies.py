@@ -26,7 +26,7 @@ class DependencyTests(unittest.TestCase):
             if "FROM creature_template" in sql:
                 return [{"entry": 7, "name": "NPC", "lootid": 12, "minlevel":10, "maxlevel":12, "rank":1, "faction":35, "npcflag":2}]
             if "FROM gameobject_template" in sql:
-                return [{"entry": 7, "name": "Object", "type": 3}]
+                return [{"entry": 7, "name": "Object", "type": 3, "Data1": 13}]
             if "FROM creature WHERE" in sql:
                 self.assertEqual(params, (7, 7, 7))
                 return [dict(dict.fromkeys(SPAWN_FIELDS, 1), guid=22, id1=5, id2=7, id3=0)]
@@ -47,6 +47,7 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(entities["item", 7]["template"]["subclass"], 0)
         self.assertEqual(entities["npc", 7]["spawns"][0]["raw"]["id2"], 7)
         self.assertEqual(entities["npc", 7]["spawns"][0]["raw"]["zoneId"], 1)
+        self.assertEqual(entities["gameobject", 7]["template"]["Data1"], 13)
         self.assertEqual(entities["gameobject", 7]["spawns"][0]["raw"]["guid"], 22)
         self.assertEqual(entities["npc", 7]["spawns"][0]["coordinateStatus"], "unconverted")
         self.assertEqual(entities["npc", 7]["spawns"][0]["availability"], "unverified")
