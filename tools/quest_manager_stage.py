@@ -286,6 +286,37 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         return result
 
 
+def classify_guided(records,names,hidden):
+    """Every imported ID gets a disposition. Existing/uncertain is not unchanged."""
+    from quest_manager_ordinary import PROTECTED
+    from quest_manager_review import EXCLUDED,MAX_ID
+    if not 1<=len(records)<=100: raise ReviewError("Import up to 100 quests first.")
+    eligible=[];outcomes=[];seen=set()
+    for row in records:
+        qid=row.get("id")
+        if type(qid) is not int or not 1<=qid<=MAX_ID or qid in seen:
+            raise ReviewError("Invalid or duplicate imported quest ID.")
+        seen.add(qid)
+        title=row.get("source",{}).get("LogTitle",row.get("name","Unknown"))
+        result={"id":qid,"title":title}
+        if qid in hidden or qid in PROTECTED or qid in EXCLUDED or row.get("status")=="Excluded":
+            result.update(status="Protected",reason="Established exclusion or dedicated custom path; no automatic change.")
+        elif row.get("status")!="Review required":
+            result.update(status="Unavailable",reason="Source record not verified; no change.")
+        elif qid in names:
+            result.update(status="Existing quest",effectiveTitle=names[qid],
+                          reason="Already present in compiled Questie; compare source and existing fields before correction.")
+        else:
+            try:
+                convert(row)
+            except ReviewError as exc:
+                result.update(status="Needs review",reason=str(exc))
+            else:
+                eligible.append(row)
+                result.update(status="New quest",reason="Supported ordinary addition; isolated compiler review required.")
+        outcomes.append(result)
+    return eligible,outcomes
+
 def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
     """Prepare internal review evidence from an explicitly trusted checkout.
 
@@ -302,12 +333,6 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
         raise ReviewError("Choose a separate trusted development checkout.")
     git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe)
     if not 1<=len(records)<=100: raise ReviewError("Import up to 100 quests first.")
-    for row in records:
-        try:
-            if row.get("status")!="Review required": raise ReviewError(row.get("status","Unverified"))
-            convert(row)
-        except ReviewError as exc:
-            raise ReviewError(f"Quest {row['id']}: {exc} No test update generated.") from None
     workspace=tempfile.TemporaryDirectory(prefix="nq-guided-private-")
     try:
         root=Path(workspace.name);baseline=root/"Questie-335";compiler=root/"compiler"
@@ -344,18 +369,19 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
         evidence=root/"baseline.log"
         run_compile(compiler,evidence,lua_exe)
         names,hidden,*_=projection(evidence)
-        for row in records:
-            if row["id"] in names or row["id"] in hidden:
-                raise ReviewError(f"Quest {row['id']} already exists or is protected; use dedicated correction review. No test update generated.")
+        eligible,outcomes=classify_guided(records,names,hidden)
+        if not eligible:
+            return workspace,(),{"addedRecords":[],"guidedOutcomes":outcomes,"installationApproved":False}
         master_path=root/"review.nqmaster.json";package=root/"review.nqreview.zip";receipt=root/"review.nqapproval.json"
-        save_master(master_path,records,Drafts())
-        build_review(baseline,package,records,Drafts(),evidence)
+        save_master(master_path,eligible,Drafts())
+        build_review(baseline,package,eligible,Drafts(),evidence)
         binding=inspect(master_path,package,evidence)
         save_receipt(receipt,master_path,package,evidence,confirmed_binding=binding)
         if git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()!=revision or any(sha_file(repo/name)!=digest for name,digest in hashes.items()):
             raise ReviewError("Trusted checkout changed; prepare again.")
         inputs=(str(receipt),str(master_path),str(package),str(evidence))
         report=compile_review(*inputs,repo=repo,git_exe=git_exe,lua_exe=lua_exe)
+        report["guidedOutcomes"]=outcomes
         return workspace,inputs,report
     except BaseException:
         workspace.cleanup()
