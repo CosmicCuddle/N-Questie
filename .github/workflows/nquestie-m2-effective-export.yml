@@ -15,7 +15,7 @@ permissions:
 jobs:
   m2-framework:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
@@ -77,6 +77,27 @@ jobs:
 
       - name: Busted (M1 + M2 specs)
         run: busted -p ".test.lua" tools/validation
+
+      # Diagnostic only: the historical M2 acceptance assertions remain
+      # unchanged. Compare the exact pre-feature parent without masking Busted.
+      - name: Diagnose historical M2 failures against unchanged feature parent
+        if: failure() && github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects'
+        shell: bash
+        run: |
+          set -eu
+          parent=76fa8a2c8a0015c527e7134e1e5c623b97cc02bc
+          root="$(mktemp -d)"
+          trap 'git worktree remove --force "$root/parent" 2>/dev/null || true; rmdir "$root" 2>/dev/null || true' EXIT
+          git worktree add --detach "$root/parent" "$parent"
+          for test in tests/test_nquestie_m2_v2_roundtrip_integration.sh tests/test_nquestie_m2_v2_export_integration.sh; do
+            for tree in "$GITHUB_WORKSPACE" "$root/parent"; do
+              set +e
+              (cd "$tree" && bash "$test")
+              code=$?
+              set -e
+              printf 'NQ_M2_DIAGNOSTIC revision=%s test=%s exit=%s\n' "$(git -C "$tree" rev-parse HEAD)" "$test" "$code"
+            done
+          done
 
       - name: M0 negatives still fail as intended
         env:
