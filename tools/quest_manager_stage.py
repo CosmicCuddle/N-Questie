@@ -285,6 +285,83 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             test_bundle.build(bundle_target,root,repo,expected,result)
         return result
 
+
+def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
+    """Prepare internal review evidence from an explicitly trusted checkout.
+
+    Caller confirms isolated preparation before invoking this; the returned
+    workspace must remain alive until the final review completes or is cancelled.
+    No server access, active addon writes or release approval.
+    """
+    from quest_manager_addon_backup import MAX_FILES, MAX_TOTAL
+    from quest_manager_master import save as save_master
+    from quest_manager_package import build as build_review
+    from quest_manager_approval import inspect, save as save_receipt
+    repo=Path(repo).resolve()
+    if any(p.casefold() in ("addons","wtf") for p in repo.parts):
+        raise ReviewError("Choose a separate trusted development checkout.")
+    git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe)
+    if not 1<=len(records)<=100: raise ReviewError("Import up to 100 quests first.")
+    for row in records:
+        try:
+            if row.get("status")!="Review required": raise ReviewError(row.get("status","Unverified"))
+            convert(row)
+        except ReviewError as exc:
+            raise ReviewError(f"Quest {row['id']}: {exc} No test update generated.") from None
+    workspace=tempfile.TemporaryDirectory(prefix="nq-guided-private-")
+    try:
+        root=Path(workspace.name);baseline=root/"Questie-335";compiler=root/"compiler"
+        baseline.mkdir();compiler.mkdir()
+        paths=sorted(ROOTS|REQUIRED|{"cli","tools/validation"})
+        if git(repo,"status","--porcelain","--untracked-files=all","--",*paths,git_exe=git_exe).strip():
+            raise ReviewError("Trusted runtime and validator checkout must be clean.")
+        revision=git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}",revision): raise ReviewError("Invalid checkout revision.")
+        tracked=git(repo,"ls-files","-z","--",*paths,git_exe=git_exe).decode("utf-8").split(chr(0))
+        runtime={p for p in tracked if p and (p in REQUIRED or p.split("/")[0] in ROOTS)}
+        validation={p for p in tracked if p and (p.startswith("cli/") or p.startswith("tools/validation/")) and p.endswith(".lua")}
+        if VALIDATOR.as_posix() not in validation or not REQUIRED.issubset(runtime):
+            raise ReviewError("Incomplete trusted development checkout.")
+        if len(runtime|validation)>MAX_FILES: raise ReviewError("Checkout exceeds file count bound.")
+        total=0;hashes={}
+        for name in sorted(runtime|validation):
+            relative_name(name);source=repo/name
+            for parent in source.parents:
+                if parent==repo: break
+                plain(parent,True)
+            total+=plain(source).st_size
+            if total>MAX_TOTAL: raise ReviewError("Checkout exceeds size bound.")
+            digest=sha_file(source);hashes[name]=digest
+            destination=compiler/name
+            destination.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,destination)
+            if sha_file(destination)!=digest: raise ReviewError("Trusted source changed during copy.")
+            if name in runtime:
+                destination=baseline/name
+                destination.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,destination)
+                if sha_file(destination)!=digest: raise ReviewError("Trusted runtime changed during copy.")
+        baseline_inventory(baseline)
+        preflight(lua_exe,compiler)
+        evidence=root/"baseline.log"
+        run_compile(compiler,evidence,lua_exe)
+        names,hidden,*_=projection(evidence)
+        for row in records:
+            if row["id"] in names or row["id"] in hidden:
+                raise ReviewError(f"Quest {row['id']} already exists or is protected; use dedicated correction review. No test update generated.")
+        master_path=root/"review.nqmaster.json";package=root/"review.nqreview.zip";receipt=root/"review.nqapproval.json"
+        save_master(master_path,records,Drafts())
+        build_review(baseline,package,records,Drafts(),evidence)
+        binding=inspect(master_path,package,evidence)
+        save_receipt(receipt,master_path,package,evidence,confirmed_binding=binding)
+        if git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()!=revision or any(sha_file(repo/name)!=digest for name,digest in hashes.items()):
+            raise ReviewError("Trusted checkout changed; prepare again.")
+        inputs=(str(receipt),str(master_path),str(package),str(evidence))
+        report=compile_review(*inputs,repo=repo,git_exe=git_exe,lua_exe=lua_exe)
+        return workspace,inputs,report
+    except BaseException:
+        workspace.cleanup()
+        raise
+
+
 def save_report(target,receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None):
     target=Path(target)
     if target.exists() or not target.name.lower().endswith(SUFFIX) or any(p.casefold() in ("addons","wtf") for p in target.resolve().parts):
