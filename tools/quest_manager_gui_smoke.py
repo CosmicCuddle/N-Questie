@@ -185,3 +185,29 @@ def exercise(app):
                 bundle_target=str(target),marker_selection=None)
         assert app.records[0]==row and len(app.drafts)==1 and not target.exists()
         print("NQ_MANAGER_GUI_MARKER_SELECTION_PASS selected=1 questOnly=1 cancelled=1")
+        # Saved compiler setup should bypass checkout/Git/Lua file prompts.
+        # No real tools or user profile are accessed by this packaged smoke.
+        app.drafts.clear();app.show()
+        pinned={"checkout":str(folder),"git":inputs[4],"lua":inputs[5],"revision":"a"*40,
+                "gitSha256":"b"*64,"luaSha256":"c"*64}
+        with (patch("quest_manager_toolchain.load",return_value=pinned) as load_setup,
+              patch("quest_manager_toolchain.validate",return_value=(str(folder),inputs[4],inputs[5])),
+              patch("quest_manager_toolchain.capture",return_value=pinned),
+              patch("quest_manager_stage.prepare_guided",side_effect=ReviewError("Synthetic guided preparation refusal")) as runner,
+              patch("tkinter.filedialog.askdirectory") as choose_checkout,
+              patch("tkinter.filedialog.askopenfilename") as choose_tool,
+              patch("tkinter.filedialog.asksaveasfilename",return_value=str(target)),
+              patch("tkinter.messagebox.askyesno",return_value=True)):
+            app.guided_button.invoke()
+            await_review(app)
+            load_setup.assert_called_once_with()
+            choose_checkout.assert_not_called();choose_tool.assert_not_called()
+            runner.assert_called_once_with(app.records,repo=str(folder),git_exe=inputs[4],lua_exe=inputs[5])
+            assert app.status.get()=="Synthetic guided preparation refusal" and not target.exists()
+        with (patch("quest_manager_toolchain.forget") as forget_setup,
+              patch("tkinter.messagebox.askyesno",return_value=True)):
+            app.reset_compiler_button.invoke()
+            forget_setup.assert_called_once_with()
+            assert app.guided_settings is None and not app.guided_remember
+        print("NQ_MANAGER_GUI_SAVED_COMPILER_PASS reused=1 reset=1 setupDialogs=0")
+
