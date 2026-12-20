@@ -96,14 +96,18 @@ def main(log):
         missing={"id":920399,"status":"Unverified"}
         unsupported=fixture(920398,"npc")
         unsupported["source"]["Flags"]=1
-        workspace,inputs,guided_preview=prepare_guided(rows+[existing,protected,missing,unsupported],repo=repo)
+        from quest_manager_effective_integration import reviewed
+        title_row=reviewed(6,"Synthetic combined database title")
+        workspace,inputs,guided_preview=prepare_guided(rows+[existing,protected,missing,unsupported,title_row],repo=repo)
         dispositions=guided_preview.pop("guidedOutcomes")
-        assert guided_preview.pop("guidedTitleReview") is None
+        title_review=guided_preview.pop("guidedTitleReview")
+        assert title_review and title_review["binding"]["proposal"]["mode"]=="source-title"
+        assert [r["id"] for r in title_review["binding"]["proposal"]["records"]]==[6]
         outcomes={entry["id"]:entry["status"] for entry in dispositions}
         existing_result=next(entry for entry in dispositions if entry["id"]==1200)
         assert existing_result["comparison"]["unavailable"] and not existing_result["comparison"]["differences"]
         assert "Objective counts" in existing_result["comparison"]["notCompared"]
-        assert outcomes=={**{qid:"New quest" for qid in IDS},1200:"Existing quest",66001:"Protected",920399:"Unavailable",920398:"Needs review"}
+        assert outcomes=={**{qid:"New quest" for qid in IDS},1200:"Existing quest",66001:"Protected",920399:"Unavailable",920398:"Needs review",6:"Existing quest"}
         receipt,master,package,evidence=map(Path,inputs)
         assert guided_preview["addedRecords"]==list(IDS) and not guided_preview["installationApproved"]
         assert all(path.is_file() and Path(workspace.name) in path.parents for path in (receipt,master,package,evidence))
@@ -154,7 +158,9 @@ def main(log):
         # marker on a starter/ender that also receives new reverse links.
         selection=[{"kind":"npc","id":197,"proposal":marker}]
         combined_bundle=root/"combined.nqtest.zip"
-        combined=compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle)
+        combined=compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle,title_review=title_review)
+        assert combined["titleStaging"]["changedIds"]==[6] and combined["titleStaging"]["binding"]==title_review["binding"]
+        assert combined["titleStaging"]["stagedCorrectionSha256"]==combined["markerStaging"]["stagedCorrectionSha256"]
         assert combined["addedRecords"]==list(IDS) and combined["existingRecords"]==9164
         assert combined["protectedHiddenIds"]==1433 and not combined["installationApproved"]
         assert combined["markerStaging"]["selected"]==selection
@@ -165,6 +171,7 @@ def main(log):
         assert after["serverSpawns"][0]["status"]=="coordinate candidate matches"
         assert len(after["compiledPoints"])==len(marker["expectedOldPoints"])+1
         print("NQ_MANAGER_COMBINED_QUEST_MARKER_PASS added=3 markerEntities=1 existing=9164")
+        print("NQ_MANAGER_COMBINED_TITLE_ADDITIONS_PASS added=3 titles=1 markers=1")
         combined_verified=verify(combined_bundle)
         assert combined_verified["runtimeFiles"]==574
         assert combined_verified["changedFiles"]==sorted([DATA,CORRECTION])
