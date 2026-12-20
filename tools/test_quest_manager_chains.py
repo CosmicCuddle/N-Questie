@@ -27,9 +27,16 @@ class ChainTests(unittest.TestCase):
         self.assertTrue(rows[0]["chainEvidence"]["seed"])
         self.assertNotIn("chainEvidence",rows[1])
     def test_bound_and_unexpected_record(self):
-        with self.assertRaises(ReviewError):
-            discover([100],lambda sql,p:[{"ID":i,"RewardNextQuest":100} for i in range(200,301)])
+        def too_many(sql,p):
+            return [] if "quest_template_addon" in sql else [{"ID":i,"RewardNextQuest":100} for i in range(200,301)]
+        with self.assertRaisesRegex(ReviewError,"exceeds 100"):
+            discover([100],too_many)
         with self.assertRaises(ReviewError):
             discover([100],lambda sql,p:[{"ID":99,"RewardNextQuest":98}])
+    def test_depth_limit_refuses_partial_chain(self):
+        def query(sql,params):
+            return [] if "quest_template_addon" in sql else [{"ID":q,"RewardNextQuest":q+1} for q in sorted(set(params))]
+        with self.assertRaisesRegex(ReviewError,"depth limit"):
+            discover([100],query)
     def test_excluded_only_no_query(self):
         self.assertEqual(discover([66001],lambda *_:self.fail("Unexpected query")),([66001],[]))

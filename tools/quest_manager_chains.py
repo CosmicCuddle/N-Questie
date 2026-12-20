@@ -8,6 +8,11 @@ FIELDS={"quest_template":("RewardNextQuest",),
         "quest_template_addon":("PrevQuestID","NextQuestID","BreadcrumbForQuestId")}
 MAX_ROUNDS=20
 
+def integer(value):
+    if type(value) is int: return value
+    if isinstance(value,str) and value.lstrip("-").isdigit() and len(value)<=10: return int(value)
+    raise ValueError("noninteger chain field")
+
 def discover(seeds,query):
     selected=set(seeds);frontier=selected-EXCLUDED;visited=set();edges=set()
     if not selected or len(selected)>MAX_BATCH or any(type(q) is not int or not 1<=q<=MAX_ID for q in selected):
@@ -29,7 +34,7 @@ def discover(seeds,query):
             for row in rows:
                 try:
                     if set(row)!={"ID",*fields}: raise ValueError()
-                    q=int(row["ID"]);values={f:int(row[f]) for f in fields}
+                    q=integer(row["ID"]);values={f:integer(row[f]) for f in fields}
                     if not 1<=q<=MAX_ID or q in seen or any(abs(v)>MAX_ID or (f!="PrevQuestID" and v<0) for f,v in values.items()): raise ValueError()
                 except (TypeError,ValueError,KeyError,OverflowError): raise ReviewError("Invalid chain source fields.") from None
                 seen.add(q)
