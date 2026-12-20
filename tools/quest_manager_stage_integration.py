@@ -7,7 +7,7 @@ from quest_manager_package import ROOTS, REQUIRED, build
 from quest_manager_editor import Drafts
 from quest_manager_master import save as save_master
 from quest_manager_approval import inspect, save as save_approval
-from quest_manager_stage import compile_review
+from quest_manager_stage import compile_review, prepare_guided
 from quest_manager_test_bundle import verify, recover, STAGED, ROLLBACK, DATA, CORRECTION
 import zipfile
 from test_quest_manager_ordinary import fixture
@@ -67,11 +67,14 @@ def main(log):
             for spawn in dep.get("spawns",[]):
                 spawn.setdefault("coordinateStatus","unverified")
         attach([rows[0]],dbc)
-        master=root/"test.nqmaster.json";package=root/"test.nqreview.zip";receipt=root/"test.nqapproval.json"
-        save_master(master,rows,Drafts());build(base,package,rows,Drafts(),log)
-        binding=inspect(master,package,log);save_approval(receipt,master,package,log,confirmed_binding=binding)
+        workspace,inputs,guided_preview=prepare_guided(rows,repo=repo)
+        receipt,master,package,evidence=map(Path,inputs)
+        assert guided_preview["addedRecords"]==list(IDS) and not guided_preview["installationApproved"]
+        assert all(path.is_file() and Path(workspace.name) in path.parents for path in (receipt,master,package,evidence))
         bundle=root/"fixture.nqtest.zip"
-        report=compile_review(receipt,master,package,log,repo=repo,bundle_target=bundle)
+        report=compile_review(receipt,master,package,evidence,repo=repo,bundle_target=bundle)
+        assert guided_preview==report
+        print("NQ_MANAGER_GUIDED_PREPARATION_PASS internalFiles=4 quests=3")
         verified=verify(bundle)
         assert verified["runtimeFiles"]==574 and verified["changedFiles"]==[DATA] and not verified["installationApproved"]
         with zipfile.ZipFile(bundle) as z:
@@ -106,7 +109,7 @@ def main(log):
         # marker on a starter/ender that also receives new reverse links.
         selection=[{"kind":"npc","id":197,"proposal":marker}]
         combined_bundle=root/"combined.nqtest.zip"
-        combined=compile_review(receipt,master,package,log,repo=repo,marker_selection=selection,bundle_target=combined_bundle)
+        combined=compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle)
         assert combined["addedRecords"]==list(IDS) and combined["existingRecords"]==9164
         assert combined["protectedHiddenIds"]==1433 and not combined["installationApproved"]
         assert combined["markerStaging"]["selected"]==selection
@@ -148,5 +151,7 @@ def main(log):
         assert report["addedRecords"]==list(IDS) and report["existingRecords"]==9164 and report["protectedHiddenIds"]==1433
         print(f"NQ_MANAGER_FULL_STAGED_COMPILE_PASS existing={report['existingRecords']} added=3 hidden=1399 hiddenAbsent=34")
         print("NQ_MANAGER_RECEIPT_BOUND_COMPILER_PASS")
+        workspace.cleanup()
+        assert not Path(workspace.name).exists()
 
 if __name__=="__main__": main(sys.argv[1])
