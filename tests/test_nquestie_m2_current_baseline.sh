@@ -209,6 +209,29 @@ guard_snapshot >"$T/guards.before"
 refuse_before_compile symlink-parent 'contains a symlink' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/alias/inner/v2.lua"
 refuse_before_compile symlink-into-checkout 'inside' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/repolink/v2.lua"
 echo "NQ_CURRENT_M2_SYMLINK_ANCESTRY_PASS cases=2"
+# Reuse the frozen historical canonicalization-failure scenario, with
+# current-baseline checks and a synthetic executable in the scratch directory.
+mkdir -m 700 "$T/realpath-bin"
+real_realpath="$(command -v realpath)"
+cat >"$T/realpath-bin/realpath" <<'NQ_REALPATH_TEST'
+#!/bin/sh
+if [ "$3" = "$NQ_TEST_ROOT" ]; then
+    if [ -e "$NQ_TEST_FIRST" ]; then
+        "$NQ_TEST_REALPATH" "$@" || exit 18
+        : >"$NQ_TEST_FAILED"
+        exit 17
+    fi
+    : >"$NQ_TEST_FIRST"
+fi
+exec "$NQ_TEST_REALPATH" "$@"
+NQ_REALPATH_TEST
+chmod 700 "$T/realpath-bin/realpath"
+refuse_before_compile failed-root-canonicalization 'cannot verify the canonical checkout root' \
+    NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$out" PATH="$T/realpath-bin:$PATH" \
+    NQ_TEST_ROOT="$(pwd -P)" NQ_TEST_REALPATH="$real_realpath" \
+    NQ_TEST_FIRST="$T/root-first" NQ_TEST_FAILED="$T/root-failed"
+test -f "$T/root-first" && test -f "$T/root-failed" && test ! -e "$out"
+echo "NQ_CURRENT_M2_CANONICALIZATION_FAILURE_PASS"
 # A private but non-writable output directory must fail after validation.
 mkdir -m 500 "$T/readonly"
 if run NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/readonly/v2.lua" >"$T/readonly.out" 2>"$T/readonly.err"; then
@@ -274,6 +297,51 @@ grep -Eq '^write/process attempts blocked +0$' "$T/clone-clean.out"
 clone_snapshot >"$T/clone.after"
 cmp "$T/clone.before" "$T/clone.after"
 echo "NQ_CURRENT_M2_CLONE_PROVENANCE_PASS"
+# An explicitly private-named directory is still inside the checkout.
+mkdir -m 700 "$T/clone/private"
+clone_snapshot >"$T/private.before"
+if clone_run NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/clone/private/v2.lua" >"$T/private.out" 2>"$T/private.err"; then
+    echo 'Private directory inside checkout accepted' >&2; exit 1
+fi
+grep -Fq 'inside the git checkout (private/ included)' "$T/private.err"
+test -z "$(ls -A "$T/clone/private")"
+if grep -Fq 'PASS: 673 checks' "$T/private.err"; then exit 1; fi
+clone_snapshot >"$T/private.after"
+cmp "$T/private.before" "$T/private.after"
+rmdir "$T/clone/private"
+# Supply an invalid index through Git's explicit fixture-only index path.
+# The real index and source tree are never damaged.
+printf 'synthetic invalid index\n' >"$T/invalid-index"
+chmod 600 "$T/invalid-index"
+clone_snapshot >"$T/index.before"
+if clone_run GIT_INDEX_FILE="$T/invalid-index" NQ_V2_VERIFY_IN="$T/a/v2.lua" >"$T/index.out" 2>"$T/index.err"; then
+    echo 'Verification accepted unreadable Git status' >&2; exit 1
+fi
+grep -Fq 'v2 verify: provenance: cannot read git status' "$T/index.err"
+if grep -Fq 'v2 verify PASS' "$T/index.err"; then exit 1; fi
+if grep -Fq 'N-QUESTIE V2 VERIFY' "$T/index.out"; then exit 1; fi
+clone_snapshot >"$T/index.after"
+cmp "$T/index.before" "$T/index.after"
+echo "NQ_CURRENT_M2_PRIVATE_AND_GIT_FAILURE_PASS"
+# F7 modern equivalent: compare ordinary CLI behaviour against the
+# independently pinned pre-feature development revision. Do not regenerate
+# the historical golden or derive expected output from this feature itself.
+baseline=c037f3c05508e11075a3f115a3da6f4aba4f40a0
+test "$(git rev-parse "$baseline:cli/validate-335.lua")" = 6fa08127e0bdae429eb3e8dafcf9c5647324c7a4
+run >"$T/default-current.out" 2>"$T/default-current.err"
+git -C "$T/clone" checkout -q --detach "$baseline"
+test "$(git -C "$T/clone" rev-parse HEAD)" = "$baseline"
+test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
+clone_run >"$T/default-baseline.out" 2>"$T/default-baseline.err"
+for mode in current baseline; do
+    grep -Fq 'PASS: 673 checks' "$T/default-$mode.err"
+    grep -Fq '82476 quest fields compared, 0 mismatches' "$T/default-$mode.err"
+    { echo '== stdout'; sed -E 's/ in [0-9]+\.[0-9]+s$/ in N.Ns/' "$T/default-$mode.out"
+      echo '== stderr'; sed -E 's/ in [0-9]+\.[0-9]+s$/ in N.Ns/' "$T/default-$mode.err"; } >"$T/default-$mode.normalized"
+done
+cmp "$T/default-current.normalized" "$T/default-baseline.normalized"
+test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
+echo "NQ_CURRENT_M2_DEFAULT_BASELINE_PASS revision=$baseline"
 snapshot >"$T/after"
 cmp "$T/before" "$T/after"
 test -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)"
