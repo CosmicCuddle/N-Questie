@@ -78,7 +78,37 @@ for dir in a b; do
     grep -Fq "sourceCommit=\"$(git rev-parse HEAD)\"" "$T/$dir/v2.lua"
 done
 echo "NQ_CURRENT_M2_EXPORT_ORDER_AND_PROVENANCE_PASS"
-run NQ_COVERAGE_MANIFEST_OUT="$T/coverage/manifest.lua" >"$T/cov.out" 2>"$T/cov.err"
+run NQ_COVERAGE_MANIFEST_OUT="$T/coverage/manifest.lua" NQ_COVERAGE_AGGREGATE_OUT="$T/coverage/aggregate.txt" >"$T/cov.out" 2>"$T/cov.err"
+for file in manifest.lua aggregate.txt; do
+    test -f "$T/coverage/$file" && test ! -L "$T/coverage/$file"
+    test "$(stat -c %a "$T/coverage/$file")" = 600
+    test "$(stat -c %u "$T/coverage/$file")" = "$(id -u)"
+done
+# Independently parse the coverage manifest as data, never execute it.
+NQ_M="$T/coverage/manifest.lua" NQ_A="$T/coverage/aggregate.txt" "$LUA" - <<'LUA'
+local S=dofile("tools/validation/EffectiveSchema.lua")
+local f=assert(io.open(os.getenv("NQ_M"),"rb"))
+local d=assert(S.ParseString(f:read("*a"))); f:close()
+assert(d.kind=="nq-m2-coverage-manifest")
+local rep,uns,by=0,0,{}
+for _,q in ipairs(d.quests) do
+    assert(not by[q.ID],"duplicate manifest ID")
+    by[q.ID]=table.concat(q.reasons,"+")
+    if q.status=="REPRESENTABLE" then assert(#q.reasons==0); rep=rep+1
+    else assert(q.status=="UNSUPPORTED" and #q.reasons>0); uns=uns+1 end
+    assert(q.objectives==nil and q.questLevel==nil,"manifest carries records")
+end
+assert(#d.quests==9164 and rep==8406 and uns==758)
+assert(d.aggregate.total==9164 and d.aggregate.representable==rep and d.aggregate.unsupported==uns)
+assert(by[10503]=="KILLCREDIT_FIRST_REORDER" and by[11652]=="EXTRA_CREATURE_REF+KILLCREDIT_FIRST_REORDER")
+assert(by[1203]=="" and by[11142]=="DUPLICATE_OBJECT+EXTRA_CREATURE_REF" and by[1367]=="EXTRA_CREATURE_REF+REPUTATION_OBJECTIVE")
+assert(d.provenance and #d.provenance.sourceCommit==40 and d.provenance.harnessVersion=="1.3.0")
+local a=assert(io.open(os.getenv("NQ_A"),"rb"))
+assert(not a:read("*a"):find("ID = ",1,true),"aggregate carries per-quest data"); a:close()
+LUA
+grep -Fq 'PASS: 673 checks' "$T/cov.err"
+grep -Fq '82476 quest fields compared, 0 mismatches' "$T/cov.err"
+echo "NQ_CURRENT_M2_COVERAGE_CONTENT_PASS"
 "$LUA" tests/check_m2_v2_export_file.lua coverage "$T/a/v2.lua" "$T/coverage/manifest.lua" >"$T/compare"
 grep -qx 'compared=9164' "$T/compare"
 grep -qx 'differing=0' "$T/compare"
@@ -342,6 +372,51 @@ done
 cmp "$T/default-current.normalized" "$T/default-baseline.normalized"
 test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
 echo "NQ_CURRENT_M2_DEFAULT_BASELINE_PASS revision=$baseline"
+# Modern V1 selected-record parity with the pinned pre-feature revision.
+# Keep the historical checker and its original fixed expectations unchanged.
+mkdir -m 700 "$T/v1-current" "$T/v1-baseline"
+ids=1203,2001,2784,30,25,28,498,532,553,786
+run NQ_EXPORT_EFFECTIVE_OUT="$T/v1-current/eff.lua" NQ_EXPORT_QUESTS="$ids" >"$T/v1-current.out" 2>"$T/v1-current.err"
+clone_run NQ_EXPORT_EFFECTIVE_OUT="$T/v1-baseline/eff.lua" NQ_EXPORT_QUESTS="$ids" >"$T/v1-baseline.out" 2>"$T/v1-baseline.err"
+for mode in current baseline; do
+    grep -Fq 'PASS: 673 checks' "$T/v1-$mode.err"
+    grep -Fq 'effective export written: 10' "$T/v1-$mode.err"
+    test "$(ls -A "$T/v1-$mode")" = eff.lua
+    test "$(stat -c %a "$T/v1-$mode/eff.lua")" = 600
+done
+NQ_V1_CURRENT="$T/v1-current/eff.lua" NQ_V1_BASELINE="$T/v1-baseline/eff.lua" \
+    NQ_V1_HEAD="$revision" NQ_V1_PARENT="$baseline" "$LUA" - <<'LUA'
+local E=dofile("tools/validation/EffectiveSchema.lua")
+local X=dofile("tools/validation/EffectiveExport.lua")
+local root=io.popen("pwd -P"):read("*l")
+local ids={1203,2001,2784,30,25,28,498,532,553,786}
+local function read(path,revision)
+    local d,errs=E.LoadFile(path,root,{expectKind="effective",expectCorrectionCount=58})
+    assert(d,table.concat(errs or {},"\n"))
+    local p=d.provenance
+    assert(p.m0Checks==673 and p.sourceCommit==revision and p.sourceDirty==false)
+    assert(p.tocInterface==30300 and p.harnessVersion=="1.3.0")
+    assert(#d.quests==#ids and p.questCount==#ids)
+    for i,q in ipairs(d.quests) do assert(q.ID==ids[i],"selection order changed") end
+    return X.Serialize(d.quests)
+end
+assert(read(os.getenv("NQ_V1_CURRENT"),os.getenv("NQ_V1_HEAD"))==
+       read(os.getenv("NQ_V1_BASELINE"),os.getenv("NQ_V1_PARENT")),"V1 selected record differences")
+LUA
+# Previously unsupported V1 cases must preserve every reported reason.
+mkdir -m 700 "$T/v1-refusals"
+for id in 11142 10503; do
+    if run NQ_EXPORT_EFFECTIVE_OUT="$T/v1-refusals/eff.lua" NQ_EXPORT_QUESTS="$id" >"$T/v1-refuse.out" 2>"$T/v1-refuse.err"; then
+        echo "Unsupported V1 quest accepted: $id" >&2; exit 1
+    fi
+    if [ "$id" = 11142 ]; then
+        grep -Fq 'quest 11142: refused, reasons: DUPLICATE_OBJECT,EXTRA_CREATURE_REF' "$T/v1-refuse.err"
+    else
+        grep -Fq 'quest 10503: refused, reasons: KILLCREDIT_FIRST_REORDER' "$T/v1-refuse.err"
+    fi
+    test -z "$(ls -A "$T/v1-refusals")"
+done
+echo "NQ_CURRENT_M2_V1_SELECTED_PARITY_PASS quests=10 unsupportedRefusals=2"
 snapshot >"$T/after"
 cmp "$T/before" "$T/after"
 test -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)"
