@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
-from quest_manager_test_bundle import build,verify,recover,STAGED,ROLLBACK,DATA,REPORT
+from quest_manager_test_bundle import build,verify,recover,STAGED,ROLLBACK,DATA,REPORT,CORRECTION
 from quest_manager_package import ROOTS,REQUIRED,hash_bytes,json_bytes
 from quest_manager_review import ReviewError
 
@@ -76,3 +76,47 @@ class TestBundleTests(unittest.TestCase):
             with self.assertRaises(ReviewError): recover(self.target,folder)
         self.assertFalse(folder.exists())
         self.assertTrue(self.target.is_file())
+
+    def combined(self):
+        original=b"-- original correction fixture"
+        for folder in (self.old,self.new):
+            (folder/CORRECTION).write_bytes(original)
+        self.expected[CORRECTION]={"sha256":hash_bytes(original)}
+        candidate=original+b"\n-- isolated marker append"
+        (self.new/CORRECTION).write_bytes(candidate)
+        self.report["baselineRuntimeSha256"]=hash_bytes(json_bytes({n:e["sha256"] for n,e in self.expected.items()}))
+        self.report["markerStaging"]={"status":"passed-isolated","selected":[{"kind":"npc","id":197,
+            "proposal":{"markerApproval":False,"nativeValidation":"pending","proposedAppend":[{"synthetic":True}],"unresolved":[]}}],
+            "stagedCorrectionSha256":hash_bytes(candidate),"nativeValidation":"pending","installationApproved":False}
+    def test_combined_bundle_exact_two_files_and_recovery(self):
+        self.combined()
+        result=self.publish()
+        self.assertEqual(result["changedFiles"],sorted([DATA,CORRECTION]))
+        self.assertEqual(result,verify(self.target))
+        for staged,source in ((False,self.old),(True,self.new)):
+            folder=self.root/("combined-staged" if staged else "combined-original")
+            recover(self.target,folder,staged=staged)
+            for name in self.expected:
+                self.assertEqual((folder/"Questie-335"/name).read_bytes(),(source/name).read_bytes())
+    def test_combined_refuses_missing_report_or_nonappend(self):
+        self.combined()
+        marker=self.report.pop("markerStaging")
+        with self.assertRaises(ReviewError): self.publish()
+        self.assertFalse(self.target.exists())
+        self.report["markerStaging"]=marker
+        (self.new/CORRECTION).write_bytes(b"replacement")
+        marker["stagedCorrectionSha256"]=hash_bytes(b"replacement")
+        with self.assertRaises(ReviewError): self.publish()
+        self.assertFalse(self.target.exists())
+    def test_combined_refuses_duplicate_unresolved_or_approved_marker(self):
+        self.combined()
+        marker=self.report["markerStaging"];selected=marker["selected"]
+        selected.append(selected[0])
+        with self.assertRaises(ReviewError): self.publish()
+        selected.pop()
+        selected[0]["proposal"]["unresolved"]=[{"reason":"unknown"}]
+        with self.assertRaises(ReviewError): self.publish()
+        selected[0]["proposal"]["unresolved"]=[]
+        marker["installationApproved"]=True
+        with self.assertRaises(ReviewError): self.publish()
+        self.assertFalse(self.target.exists())
