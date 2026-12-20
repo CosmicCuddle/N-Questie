@@ -12,6 +12,7 @@ import quest_manager_profiles as profiles
 from quest_manager_editor import Drafts, original, draft, SLOTS
 import quest_manager_draft_file as draft_file
 import quest_manager_generate as candidate_generator
+import quest_manager_correction_review as correction_review
 import quest_manager_backup as recovery
 import quest_manager_addon_backup as addon_backup
 import quest_manager_objective_review as objective_review
@@ -84,6 +85,8 @@ class App:
         self.generate_button.pack(side="left", padx=8)
         self.objective_review_button = ttk.Button(draft_buttons, text="Validate objectives", command=self.review_objectives, state="disabled")
         self.objective_review_button.pack(side="left")
+        self.correction_review_button = ttk.Button(draft_buttons,text="Correction proposals",command=self.review_correction)
+        self.correction_review_button.pack(side="left",padx=8)
         ordinary_buttons = ttk.Frame(panel)
         ordinary_buttons.pack(fill="x", pady=(0, 8))
         self.ordinary_button = ttk.Button(ordinary_buttons, text="Generate ordinary quest candidates", command=self.generate_ordinary, state="disabled")
@@ -316,13 +319,58 @@ class App:
         ttk.Button(buttons,text="Use selected IDs",command=choose).pack(side="left")
         ttk.Button(buttons,text="Close",command=dialog.destroy).pack(side="right")
 
-    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False):
+    def review_correction(self):
+        if self.busy: return
+        try: ids=parse_ids(self.ids.get())
+        except ReviewError as error: self.status.set(str(error));return
+        master_path=filedialog.askopenfilename(parent=self.root,title="Choose private master revision",filetypes=[("Quest master","*.nqmaster.json")])
+        if not master_path: return
+        evidence=filedialog.askopenfilename(parent=self.root,title="Choose complete effective M0 evidence",filetypes=[("Validation logs","*.log *.txt")])
+        if not evidence: return
+        choice=messagebox.askyesnocancel("Choose review proposal","Yes: review saved title-only drafts. No: propose a static exclusion. Neither changes the addon.",parent=self.root)
+        if choice is None: return
+        mode="title" if choice else "exclusion"
+        reason=simpledialog.askstring("Proposal reason","Enter the reason for this proposed change:",parent=self.root)
+        if not reason: return
+        def work():
+            report=correction_review.prepare(master_path,evidence,ids,mode=mode,reason=reason)
+            return master_path,evidence,ids,mode,reason,report
+        self.launch(work,correction_preview=True)
+
+    def show_correction(self,value):
+        master_path,evidence,ids,mode,reason,report=value
+        dialog=tk.Toplevel(self.root);dialog.title("Review existing quest proposal");dialog.geometry("800x580")
+        dialog.transient(self.root);dialog.grab_set()
+        ttk.Label(dialog,text="Review exact original values and proposed changes. This does not approve or activate any correction.",wraplength=750).pack(padx=12,pady=8)
+        frame=ttk.Frame(dialog);frame.pack(fill="both",expand=True,padx=12,pady=8)
+        area=tk.Text(frame,wrap="word",font=("Segoe UI",12));scroll=ttk.Scrollbar(frame,command=area.yview)
+        area.configure(yscrollcommand=scroll.set);scroll.pack(side="right",fill="y");area.pack(fill="both",expand=True)
+        lines=[f"Master revision {report['masterRevision']}","Reason: "+reason,""]
+        for record in report["records"]:
+            operation=record["operation"]
+            lines.extend([f"{record['id']} — {record['title']}",f"Expected: {operation['expected']}",f"Proposed: {operation['replacement']}",""])
+        lines.extend(["Effective evidence SHA256:",report["evidenceSha256"],"",report["limitations"]])
+        area.insert("1.0",chr(10).join(lines));area.configure(state="disabled")
+        def confirm():
+            path=filedialog.asksaveasfilename(parent=dialog,defaultextension=correction_review.SUFFIX,initialfile="quest-correction.nqcorrection.json",filetypes=[("Private proposal","*.nqcorrection.json")])
+            if not path: return
+            dialog.destroy()
+            def work():
+                correction_review.save(path,master_path,evidence,ids,mode=mode,reason=reason,expected=report)
+                return "Private correction proposal saved. No generation or installation approval."
+            self.launch(work,folder_recovery=True)
+        buttons=ttk.Frame(dialog);buttons.pack(fill="x",padx=12,pady=8)
+        ttk.Button(buttons,text="Save review proposal only",command=confirm).pack(side="left")
+        ttk.Button(buttons,text="Cancel",command=dialog.destroy).pack(side="right")
+
+    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False, correction_preview=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
         self.open_drafts_button.configure(state="disabled")
         self.generate_button.configure(state="disabled")
         self.objective_review_button.configure(state="disabled")
+        self.correction_review_button.configure(state="disabled")
         self.ordinary_button.configure(state="disabled")
         self.package_button.configure(state="disabled")
         self.verify_package_button.configure(state="disabled")
@@ -348,7 +396,7 @@ class App:
         def worker():
             try:
                 result = operation()
-                self.events.put(("catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
+                self.events.put(("correction_preview" if correction_preview else "catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
@@ -373,6 +421,9 @@ class App:
                 self.status.set(value)
             elif kind == "folder_recovery":
                 self.status.set(value)
+            elif kind == "correction_preview":
+                self.status.set("Correction proposal prepared; no runtime change approved.")
+                self.show_correction(value)
             elif kind == "catalogue_preview":
                 self.status.set("Catalogue comparison complete; previous review and drafts retained.")
                 self.show_catalogue(value)
@@ -931,6 +982,7 @@ class App:
         self.open_drafts_button.configure(state="normal" if self.records and not self.busy else "disabled")
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.objective_review_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
+        self.correction_review_button.configure(state="disabled" if self.busy else "normal")
         self.ordinary_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.package_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.verify_package_button.configure(state="disabled" if self.busy else "normal")
