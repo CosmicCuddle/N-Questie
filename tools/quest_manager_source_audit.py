@@ -116,3 +116,34 @@ def reconcile(records,compiled):
         review.append({"id":row["id"],"entities":entities})
     return {"records":review,"coordinateTolerancePercent":TOLERANCE,"status":"static review only",
             "markerApproval":False,"nativeValidation":"pending","limitations":["Inactive append-only marker proposals only; no runtime entity corrections generated.","Static coordinates and loot links do not establish active spawn, terrain zone, conditions or eligibility."]}
+
+def review_lines(report, qid):
+    """Plain-language summary of the recorded static review, not approval."""
+    record=next((r for r in report.get("records",[]) if r["id"]==qid),None)
+    if record is None:
+        return []
+    lines=["","Source and map checks (static evidence only):"]
+    def owners(values):
+        return ", ".join(f"{kind} {eid}" for kind,eid in values)
+    for e in record["entities"]:
+        lines.append(f"  {e['type']} {e['id']}: {e['status']}")
+        if not e["clientExists"]:
+            lines.append("    Missing from compiled Questie data.")
+        if e["type"]=="item":
+            if e["serverOnly"]:lines.append("    World-only loot links: "+owners(e["serverOnly"]))
+            if e["clientOnly"]:lines.append("    Questie-only loot links: "+owners(e["clientOnly"]))
+            if e["unresolvedServerPaths"]:lines.append(f"    Unresolved loot paths: {e['unresolvedServerPaths']}")
+            if e["otherClientSources"]:lines.append("    Other Questie sources (preserved): "+owners(e["otherClientSources"]))
+            if e["serverOnly"] or e["clientOnly"] or e["unresolvedServerPaths"]:
+                lines.append("    Existing item loot links are not automatically corrected.")
+        else:
+            spawns=e["serverSpawns"]
+            matched=sum(v["status"]=="coordinate candidate matches" for v in spawns)
+            lines.append(f"    {matched}/{len(spawns)} world spawns match a single compiled point; {len(e['unmatchedClientPoints'])} unmatched Questie points.")
+            proposal=e.get("markerProposals") or {}
+            if proposal.get("proposedAppend"):
+                lines.append(f"    {len(proposal['proposedAppend'])} optional static marker additions.")
+            if proposal.get("unresolved"):
+                lines.append("    Some map evidence is unresolved; no automatic replacement.")
+    lines.append("  Native spawn availability, loot eligibility and gameplay remain unverified.")
+    return lines
