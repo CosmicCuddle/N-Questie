@@ -28,6 +28,9 @@ names,hidden,_=read_index(sys.argv[1],include_absent=True)
 assert len(names)==9164 and len(hidden)==1433
 for qid in sorted(names):print(qid)
 PY
+# Independent immutable modern ID-set evidence: M0 jobs 156246767839
+# and 156218622106 produced identical sorted 9164-ID lists.
+test "$(sha256sum "$T/ids" | cut -d' ' -f1)" = f1234db49954909f1fe8bdb36bbb3e1bf45ae7c8b6a41478cea1be47fafa6d0e
 run NQ_V2_ROUNDTRIP=1 >"$T/r1.out" 2>"$T/r1.err"
 run NQ_V2_ROUNDTRIP=1 >"$T/r2.out" 2>"$T/r2.err"
 for log in "$T/r1.out" "$T/r2.out"; do
@@ -48,7 +51,14 @@ echo "NQ_CURRENT_M2_ROUNDTRIP_PASS quests=9164 differences=0"
 # Both exports must pass the real compiler and safe writer.
 for dir in a b; do
     run NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/$dir/v2.lua" >"$T/$dir.out" 2>"$T/$dir.err"
+    grep -Fq '82476 quest fields compared, 0 mismatches' "$T/$dir.err"
+    # The modern baseline has 673 checks (observed independently in M0).
+    m0=$(grep -nF 'PASS: 673 checks' "$T/$dir.err" | cut -d: -f1)
+    written=$(grep -nF 'v2 export written' "$T/$dir.err" | cut -d: -f1)
+    test "$written" -gt "$m0"
+    grep -Eq '^quests exported +9164$' "$T/$dir.out"
     test "$(ls -A "$T/$dir")" = v2.lua
+    test "$(stat -c %a "$T/$dir")" = 700
     test "$(stat -c %a "$T/$dir/v2.lua")" = 600
     test "$(stat -c %u "$T/$dir/v2.lua")" = "$(id -u)"
     test -f "$T/$dir/v2.lua" && test ! -L "$T/$dir/v2.lua"
@@ -58,14 +68,41 @@ done
 "$LUA" tests/check_m2_v2_export_file.lua canon "$T/a/v2.lua" "$T/b/v2.lua" >"$T/canon"
 grep -qx 'canonicalEqualExcludingExportedAt=true' "$T/canon"
 grep -Eq '^provenanceDiffering=(exportedAt)?$' "$T/canon"
+# Also compare serialized bytes, not only the parsed canonical form.
+sed -E 's/exportedAt="[^"]*"//' "$T/a/v2.lua" >"$T/a.bytes"
+sed -E 's/exportedAt="[^"]*"//' "$T/b/v2.lua" >"$T/b.bytes"
+cmp "$T/a.bytes" "$T/b.bytes"
+for dir in a b; do
+    grep -Eq 'exportedAt="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"' "$T/$dir/v2.lua"
+    grep -Fq 'sourceDirty=false' "$T/$dir/v2.lua"
+    grep -Fq "sourceCommit=\"$(git rev-parse HEAD)\"" "$T/$dir/v2.lua"
+done
+echo "NQ_CURRENT_M2_EXPORT_ORDER_AND_PROVENANCE_PASS"
 run NQ_COVERAGE_MANIFEST_OUT="$T/coverage/manifest.lua" >"$T/cov.out" 2>"$T/cov.err"
 "$LUA" tests/check_m2_v2_export_file.lua coverage "$T/a/v2.lua" "$T/coverage/manifest.lua" >"$T/compare"
 grep -qx 'compared=9164' "$T/compare"
 grep -qx 'differing=0' "$T/compare"
 grep -qx 'manifestOnly=0' "$T/compare"
 run NQ_V2_VERIFY_IN="$T/a/v2.lua" >"$T/verify.out" 2>"$T/verify.err"
-grep -Eq '^quests in file +9164$' "$T/verify.out"
-grep -Eq '^round trip: differences +0$' "$T/verify.out"
+grep -Fq 'v2 verify PASS' "$T/verify.err"
+for label in 'quests processed' 'quests in file' 'round trip: quests compared' 'positions checked \(quests\)'; do
+    grep -Eq "^$label +9164$" "$T/verify.out"
+done
+for label in 'round trip: quests differing' 'round trip: differences' 'record validation errors' 'build errors' 'm1 status disagreeing with v2 ExpectedM1' 'v1 equivalence: quests differing'; do
+    grep -Eq "^$label +0$" "$T/verify.out"
+done
+while read -r value label; do
+    grep -Eq "^$label +$value$" "$T/verify.out"
+done <<'VERIFY'
+801 unsupported no-loss refs
+466 unsupported no-loss monster
+335 unsupported no-loss object
+181 unsupported no-loss reputation
+22 unsupported no-loss reputationZero
+16 unsupported no-loss killCreditFirst
+10 unsupported no-loss duplicates
+8406 v1 equivalence: quests compared
+VERIFY
 grep -Eq '^file provenance matches this checkout +yes$' "$T/verify.out"
 grep -Eq '^write/process attempts blocked +0$' "$T/verify.out"
 "$LUA" tests/check_m2_v2_export_file.lua tamper "$T/a/v2.lua" "$T/tamper/v2.lua"
