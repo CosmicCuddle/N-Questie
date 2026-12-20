@@ -99,7 +99,7 @@ def collect(records, query):
     entities = {}
     for kind, table, fields in (
         ("npc", "creature_template", NPC_FIELDS),
-        ("gameobject", "gameobject_template", ("entry", "name", "type")),
+        ("gameobject", "gameobject_template", ("entry", "name", "type", "Data1")),
         ("item", "item_template", ITEM_FIELDS),
     ):
         for row in select(table, fields, ("entry",), requested[kind]):
