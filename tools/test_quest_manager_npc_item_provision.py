@@ -82,6 +82,33 @@ class ProvisionTests(unittest.TestCase):
         self.compiled["npc",OWNER]["exists"]=False
         with self.assertRaises(ReviewError):prepare([self.row],self.rows,self.compiled)
 
+    def test_direct_gameobject_loot_and_typed_identity(self):
+        row=copy.deepcopy(self.row)
+        obj=OWNER+1
+        row["dependencies"].append({"type":"gameobject","id":obj,
+            "template":{"entry":obj,"type":3,"Data1":42},"spawns":[]})
+        link=copy.deepcopy(row["lootEvidence"][0]["candidates"][0])
+        link["owner"]={"type":"gameobject","id":obj}
+        link["lootTemplate"]=42
+        link["path"][0]["table"]="gameobject_loot_template"
+        link["path"][0]["row"]["Entry"]=42
+        row["lootEvidence"][0]["candidates"].append(link)
+        compiled={**self.compiled,("gameobject",obj):{"exists":True}}
+        npcs,items=prepare([row],self.rows,compiled)
+        self.assertEqual(items[0]["npcDrops"],[OWNER])
+        self.assertEqual(items[0]["objectDrops"],[obj])
+        self.assertIn("objectDrops={"+str(obj)+"}",generate(npcs,items))
+        row["lootEvidence"][0]["candidates"]=[link]
+        npcs,items=prepare([row],self.rows,compiled)
+        self.assertEqual(items[0]["npcDrops"],[])
+        self.assertNotIn("npcDrops={}",generate(npcs,items))
+        for key,value in (("Data1",43),("entry",obj+1),("type",10)):
+            bad=copy.deepcopy(row);bad["dependencies"][-1]["template"][key]=value
+            with self.subTest(field=key),self.assertRaises(ReviewError):
+                prepare([bad],self.rows,compiled)
+        compiled["gameobject",obj]["exists"]=False
+        with self.assertRaises(ReviewError):prepare([row],self.rows,compiled)
+
     def test_conflicting_shared_source_refused(self):
         second=copy.deepcopy(self.row);second["id"]=QUEST+1
         second["dependencies"][0]["template"]["name"]="Conflicting synthetic guide"
