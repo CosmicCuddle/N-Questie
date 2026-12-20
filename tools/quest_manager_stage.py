@@ -94,25 +94,25 @@ def git(repo,*args,git_exe=None):
     except (OSError,subprocess.SubprocessError):
         raise ReviewError("Trusted Git checkout required.") from None
 
-def copy_trusted(repo,root,package,binding,git_exe=None):
-    paths=sorted(ROOTS|REQUIRED|{"cli","tools/validation"})
-    if git(repo,"status","--porcelain","--untracked-files=all","--",*paths,git_exe=git_exe).strip():
-        raise ReviewError("Trusted runtime and validator checkout must be clean.")
-    revision=git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()
-    if not re.fullmatch(r"[0-9a-f]{40}",revision): raise ReviewError("Invalid checkout revision.")
-    tracked=git(repo,"ls-files","-z","--",*paths,git_exe=git_exe).decode("utf-8").split(chr(0))
-    runtime={p for p in tracked if p and (p in REQUIRED or p.split("/")[0] in ROOTS)}
+def trusted_snapshot(repo,git_exe=None,baseline_sha=None):
+    if baseline_sha is not None:
+        from quest_manager_baseline import verify
+        return verify(repo,baseline_sha)
+    from quest_manager_correction_stage import snapshot
+    return snapshot(repo,executable("git",git_exe))
+
+def copy_trusted(repo,root,package,binding,git_exe=None,baseline_sha=None):
+    snapshot=trusted_snapshot(repo,git_exe,baseline_sha)
+    revision=snapshot["revision"];runtime=set(snapshot["runtime"])
     with zipfile.ZipFile(package) as z:
         manifest=json.loads(z.read(MANIFEST).decode("utf-8"),object_pairs_hook=_unique)
         expected={r["path"][len(PREFIX):]:r for r in manifest["files"] if r["path"].startswith(PREFIX)}
     if archive_hash(Path(package))!=binding["reviewZipSha256"] or set(expected)!=runtime:
         raise ReviewError("Review baseline inventory differs from trusted checkout.")
-    validation={p for p in tracked if p and (p.startswith("cli/") or p.startswith("tools/validation/")) and p.endswith(".lua")}
-    if VALIDATOR.as_posix() not in validation: raise ReviewError("Trusted validator missing.")
-    for name in sorted(runtime|validation):
+    for name in sorted(snapshot["files"]):
         relative_name(name);source=repo/name;target=root/name
         digest=sha_file(source)
-        if name in expected and digest!=expected[name]["sha256"]:
+        if digest!=snapshot["files"][name] or (name in expected and digest!=expected[name]["sha256"]):
             raise ReviewError("Review baseline bytes differ from trusted checkout.")
         target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
         if sha_file(target)!=digest: raise ReviewError("Trusted source changed during copy.")
@@ -197,11 +197,12 @@ def compare(base,staged,rows,plan,title_changes=None):
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
-def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None,marker_selection=None,title_review=None):
+def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None,marker_selection=None,title_review=None,baseline_sha=None):
     if bundle_target is not None: bundle_target=test_bundle.target_path(bundle_target)
     repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
     if any(p.casefold() in ("addons","wtf") for p in repo.parts): raise ReviewError("Choose a separate trusted development checkout.")
-    git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe)
+    if baseline_sha is None:git_exe=executable("git",git_exe)
+    lua_exe=executable("lua",lua_exe)
     binding=verify_receipt(receipt,master,package,evidence)
     doc,raw=load(master)
     if hash_bytes(raw)!=binding["masterFileSha256"]: raise ReviewError("Master changed.")
@@ -222,7 +223,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             raise ReviewError("Invalid reviewed title inputs.")
         if Path(title_review["inputs"][2]).resolve()!=Path(evidence).resolve():
             raise ReviewError("Title and new quest reviews require the same baseline evidence.")
-        title_binding=inspect_titles(*title_review["inputs"],repo,git_exe)
+        title_binding=inspect_titles(*title_review["inputs"],repo,git_exe,baseline_sha=baseline_sha)
         if title_binding!=title_review["binding"] or title_binding["proposal"]["mode"]!="source-title":
             raise ReviewError("Title review changed or is not a database title proposal.")
         title_records=title_binding["proposal"]["records"]
@@ -232,7 +233,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
                 raise ReviewError("Title correction overlaps or differs from reviewed baseline.")
             title_changes[q]=op["replacement"]
     with tempfile.TemporaryDirectory(prefix="nq-receipt-compile-") as directory:
-        root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding,git_exe)
+        root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding,git_exe,baseline_sha)
         if title_binding is not None:
             checkout=title_binding["checkout"]
             if checkout["revision"]!=revision or set(checkout["runtime"])!=set(expected) or any(sha_file(root/name)!=digest for name,digest in checkout["files"].items()):
@@ -299,7 +300,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             if correction_bytes is not None and name==CORRECTION.as_posix(): wanted=hash_bytes(correction_bytes)
             if sha_file(root/name)!=wanted or sha_file(repo/name)!=entry["sha256"]: raise ReviewError("Unexpected runtime file change.")
         if verify_receipt(receipt,master,package,evidence)!=binding: raise ReviewError("Bound inputs changed.")
-        if title_binding is not None and inspect_titles(*title_review["inputs"],repo,git_exe)!=title_binding:
+        if title_binding is not None and inspect_titles(*title_review["inputs"],repo,git_exe,baseline_sha=baseline_sha)!=title_binding:
             raise ReviewError("Bound title inputs changed.")
         result={"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
                 "compilerValidation":"passed-isolated","baselineCompiledSha256":base[-1],"stagedCompiledSha256":staged[-1],
@@ -314,6 +315,10 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         if title_records:
             result["titleStaging"]={"status":"passed-isolated","binding":title_binding,"changedIds":sorted(title_changes),
                                     "stagedCorrectionSha256":hash_bytes(correction_bytes),"nativeValidation":"pending","installationApproved":False}
+        if baseline_sha is not None:
+            fresh=trusted_snapshot(repo,git_exe,baseline_sha)
+            if fresh["revision"]!=revision or set(fresh["runtime"])!=set(expected) or any(fresh["files"][n]!=entry["sha256"] for n,entry in expected.items()):
+                raise ReviewError("Portable baseline changed during compilation.")
         if bundle_target is not None:
             test_bundle.build(bundle_target,root,repo,expected,result)
         return result
@@ -416,7 +421,7 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
         outcomes.append(result)
     return eligible,outcomes
 
-def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
+def prepare_guided(records, *, repo, git_exe=None, lua_exe=None,baseline_sha=None):
     """Prepare internal review evidence from an explicitly trusted checkout.
 
     Caller confirms isolated preparation before invoking this; the returned
@@ -430,32 +435,21 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
     repo=Path(repo).resolve()
     if any(p.casefold() in ("addons","wtf") for p in repo.parts):
         raise ReviewError("Choose a separate trusted development checkout.")
-    git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe)
+    if baseline_sha is None:git_exe=executable("git",git_exe)
+    lua_exe=executable("lua",lua_exe)
     if not 1<=len(records)<=100: raise ReviewError("Import up to 100 quests first.")
     workspace=tempfile.TemporaryDirectory(prefix="nq-guided-private-")
     try:
         root=Path(workspace.name);baseline=root/"Questie-335";compiler=root/"compiler"
         baseline.mkdir();compiler.mkdir()
-        paths=sorted(ROOTS|REQUIRED|{"cli","tools/validation"})
-        if git(repo,"status","--porcelain","--untracked-files=all","--",*paths,git_exe=git_exe).strip():
-            raise ReviewError("Trusted runtime and validator checkout must be clean.")
-        revision=git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()
-        if not re.fullmatch(r"[0-9a-f]{40}",revision): raise ReviewError("Invalid checkout revision.")
-        tracked=git(repo,"ls-files","-z","--",*paths,git_exe=git_exe).decode("utf-8").split(chr(0))
-        runtime={p for p in tracked if p and (p in REQUIRED or p.split("/")[0] in ROOTS)}
-        validation={p for p in tracked if p and (p.startswith("cli/") or p.startswith("tools/validation/")) and p.endswith(".lua")}
-        if VALIDATOR.as_posix() not in validation or not REQUIRED.issubset(runtime):
-            raise ReviewError("Incomplete trusted development checkout.")
-        if len(runtime|validation)>MAX_FILES: raise ReviewError("Checkout exceeds file count bound.")
-        total=0;hashes={}
-        for name in sorted(runtime|validation):
-            relative_name(name);source=repo/name
+        snapshot=trusted_snapshot(repo,git_exe,baseline_sha)
+        revision=snapshot["revision"];runtime=set(snapshot["runtime"]);hashes=snapshot["files"]
+        for name,digest in sorted(hashes.items()):
+            source=repo/name
             for parent in source.parents:
                 if parent==repo: break
                 plain(parent,True)
-            total+=plain(source).st_size
-            if total>MAX_TOTAL: raise ReviewError("Checkout exceeds size bound.")
-            digest=sha_file(source);hashes[name]=digest
+            if sha_file(source)!=digest:raise ReviewError("Trusted source changed during copy.")
             destination=compiler/name
             destination.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,destination)
             if sha_file(destination)!=digest: raise ReviewError("Trusted source changed during copy.")
@@ -494,7 +488,7 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
                 reason="Owner-selected database title comparison; isolated testing only."
                 review=prepare_titles(title_master,evidence,title_ids,mode="source-title",reason=reason)
                 save_titles(title_proposal,title_master,evidence,title_ids,mode="source-title",reason=reason,expected=review)
-                binding=inspect_titles(title_proposal,title_master,evidence,repo,git_exe)
+                binding=inspect_titles(title_proposal,title_master,evidence,repo,git_exe,baseline_sha=baseline_sha)
                 if binding["checkout"]["revision"]!=revision or binding["checkout"]["files"]!=hashes:
                     raise ReviewError("Trusted checkout changed during title review.")
                 title_review={"inputs":[str(title_proposal),str(title_master),str(evidence)],"binding":binding}
@@ -508,10 +502,10 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
         build_review(baseline,package,eligible,Drafts(),evidence)
         binding=inspect(master_path,package,evidence)
         save_receipt(receipt,master_path,package,evidence,confirmed_binding=binding)
-        if git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()!=revision or any(sha_file(repo/name)!=digest for name,digest in hashes.items()):
+        if trusted_snapshot(repo,git_exe,baseline_sha)!=snapshot:
             raise ReviewError("Trusted checkout changed; prepare again.")
         inputs=(str(receipt),str(master_path),str(package),str(evidence))
-        report=compile_review(*inputs,repo=repo,git_exe=git_exe,lua_exe=lua_exe)
+        report=compile_review(*inputs,repo=repo,git_exe=git_exe,lua_exe=lua_exe,baseline_sha=baseline_sha)
         report["guidedOutcomes"]=outcomes
         report["guidedTitleReview"]=title_review
         return workspace,inputs,report
