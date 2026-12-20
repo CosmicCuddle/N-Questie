@@ -34,7 +34,7 @@ def main(log):
             if kind=="npc": raw.update(id1=eid,id2=0,id3=0)
             else: raw["id"]=eid
             entity={"type":kind,"id":eid,"spawns":[{"raw":raw,"coordinateStatus":"unconverted","availability":"unverified"}]}
-            row={"dependencies":[entity],"issues":[]};attach([row],dbc)
+            row={"status":"Review required","dependencies":[entity],"issues":[]};attach([row],dbc)
             plans.append(prepare(row,entity,compiled[kind,eid]))
         addition=[];rules=[]
         for plan in plans:
