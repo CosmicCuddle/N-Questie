@@ -30,5 +30,39 @@ def main(log):
         assert not result["generationApproved"] and not result["installationApproved"] and target.is_file()
         print("NQ_MANAGER_FULL_TITLE_CORRECTION_PASS changed=1 existingRecords="+str(result["existingRecords"]))
         print("NQ_MANAGER_SAVED_CORRECTION_COMPILER_PASS")
+        # Database title mismatch: no synthetic replacement of the original
+        # reviewed source. The guided path uses the compiled old title.
+        from quest_manager_stage import prepare_guided
+        from quest_manager_correction_stage import compile_titles
+        from quest_manager_test_bundle import verify, STAGED, ROLLBACK, CORRECTION
+        import zipfile
+        world=reviewed(qid,replacement)
+        workspace,inputs,preview=prepare_guided([world,{"id":66001,"status":"Excluded"}],repo=Path.cwd())
+        try:
+            assert inputs==() and preview["addedRecords"]==[]
+            guided=preview["guidedTitleReview"]
+            assert guided and guided["binding"]["proposal"]["mode"]=="source-title"
+            op=guided["binding"]["proposal"]["records"][0]["operation"]
+            assert op=={"field":"name","expected":title,"replacement":replacement}
+            bundle=root/"source-title.nqtest.zip"
+            try:
+                compile_titles(*guided["inputs"],repo=Path.cwd(),confirmed_binding={},bundle_target=bundle)
+            except ReviewError:pass
+            else:raise AssertionError("Unconfirmed title change accepted")
+            assert not bundle.exists()
+            result=compile_titles(*guided["inputs"],repo=Path.cwd(),confirmed_binding=guided["binding"],bundle_target=bundle)
+            checked=verify(bundle)
+            assert result["changedIds"]==[qid] and checked["changedFiles"]==[CORRECTION]
+            assert checked["runtimeFiles"]==574 and not checked["installationApproved"]
+            with zipfile.ZipFile(bundle) as z:
+                for name in z.namelist():
+                    if name.startswith(ROLLBACK):
+                        rel=name[len(ROLLBACK):];original=(Path.cwd()/rel).read_bytes()
+                        assert z.read(name)==original
+                        staged=z.read(STAGED+rel)
+                        if rel==CORRECTION:assert staged.startswith(original) and len(staged)>len(original)
+                        else:assert staged==original
+            print("NQ_MANAGER_GUIDED_SOURCE_TITLE_BUNDLE_PASS changed=1 runtimeFiles=574")
+        finally:workspace.cleanup()
 
 if __name__=="__main__": main(sys.argv[1])
