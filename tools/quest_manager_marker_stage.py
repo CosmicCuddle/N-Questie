@@ -32,6 +32,43 @@ def prepare(record,entity,client):
         raise ReviewError("Marker codec capacity exceeded.")
     return {"kind":kind,"id":eid,"old":old,"append":additions,"proposal":result}
 
+
+def select_reviewed(records, compiled, selection):
+    """Recompute explicitly selected static proposals from fresh compiled evidence.
+
+    Shared entities must agree across selected master records. Confirmation
+    permits isolated staging only, not native eligibility or installation.
+    """
+    if not isinstance(selection, list) or not 1 <= len(selection) <= 100:
+        raise ReviewError("Choose 1-100 reviewed marker entities.")
+    selected = {}
+    for entry in selection:
+        if not isinstance(entry, dict) or set(entry) != {"kind", "id", "proposal"}:
+            raise ReviewError("Invalid reviewed marker selection.")
+        kind, eid = entry["kind"], entry["id"]
+        if kind not in ("npc", "gameobject") or type(eid) is not int or not 1 <= eid <= MAX_ID:
+            raise ReviewError("Invalid reviewed marker entity.")
+        key = (kind, eid)
+        if key in selected or key not in compiled:
+            raise ReviewError("Duplicate or missing compiled marker entity.")
+        selected[key] = entry["proposal"]
+    plans = {}
+    for record in records:
+        for entity in record.get("dependencies", []):
+            key = (entity.get("type"), entity.get("id"))
+            if key not in selected:
+                continue
+            if record.get("status") != "Review required":
+                raise ReviewError("Marker source is not a reviewable record.")
+            plan = prepare(record, entity, compiled[key])
+            if plan["proposal"] != selected[key] or (key in plans and plans[key] != plan):
+                raise ReviewError("Marker evidence changed or shared source conflicts; review again.")
+            plans[key] = plan
+    if set(plans) != set(selected):
+        raise ReviewError("Selected marker source is absent from reviewed records.")
+    return [plans[key] for key in sorted(plans)]
+
+
 def lua_rows(rows):
     return "{"+",".join("{%d,%d,%d}"%tuple(p) for p in rows)+"}"
 
