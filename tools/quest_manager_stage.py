@@ -26,6 +26,7 @@ from quest_manager_review import ReviewError
 import quest_manager_test_bundle as test_bundle
 import quest_manager_source_audit as source_audit
 import quest_manager_marker_stage as marker_stage
+import quest_manager_object_provision as object_provision
 
 DATA=Path("Compat/NQuestieCustomQuestData.lua")
 CORRECTION=Path("Compat/NQuestieExistingQuestCorrections.lua")
@@ -164,7 +165,7 @@ def diagnostic(plan):
     lines=[]
     for kind,eid,field in sorted(plan):
         fn="QueryNPCSingle" if kind=="npc" else "QueryObjectSingle"
-        lines.append(f"        do local query=QuestieDB.{fn}; assert(query({eid},'name'), 'missing compiled source'); local list=query({eid},'{field}') or {{}}; print('NQ_MANAGER_STAGE_REL {kind} {eid} {field} '..(#list==0 and '-' or table.concat(list,','))) end")
+        lines.append(f"        do local query=QuestieDB.{fn}; local exists=query({eid},'name')~=nil; local list=exists and (query({eid},'{field}') or {{}}) or {{}}; print('NQ_MANAGER_STAGE_REL {kind} {eid} {field} '..(#list==0 and '-' or table.concat(list,','))) end")
     return chr(10).join(lines)
 
 def run_compile(root,log,lua):
@@ -252,11 +253,16 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         base=run_compile(root,root/"baseline.log",lua_exe)
         base_sources=source_audit.read(root/"baseline.log",source_plan)
         if base[:4]!=original[:4]: raise ReviewError("Fresh compiled baseline differs from review evidence.")
+        new_objects=object_provision.prepare(selected,rows,base_sources)
+        new_object_ids={p["id"] for p in new_objects}
         marker_plans=marker_stage.select_reviewed(selected,base_sources,marker_selection) if marker_selection is not None else []
         marker_keys={(p["kind"],p["id"]) for p in marker_plans}
         rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
         rules.extend(f"assert(ALLOWED.questData[{q}]==nil, 'protected title overlap'); ALLOWED.questData[{q}]={{[QK.name]=true}}" for q in title_changes)
-        for kind,eid in sorted({(k,n) for k,n,_ in plan}|marker_keys):
+        for kind,eid in sorted({(k,n) for k,n,_ in plan}|marker_keys|{("gameobject",q) for q in new_object_ids}):
+            if kind=="gameobject" and eid in new_object_ids:
+                rules.append(f"assert(ALLOWED.objectData[{eid}]==nil, 'protected object overlap'); ALLOWED.objectData[{eid}]='*'")
+                continue
             db="npcData" if kind=="npc" else "objectData"
             keys={"questStarts":10,"questEnds":11} if kind=="npc" else {"questStarts":2,"questEnds":3}
             allowed={keys[f] for k,n,f in plan if (k,n)==(kind,eid)}
@@ -265,13 +271,19 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             rules.append(f"assert(ALLOWED.{db}[{eid}]==nil, 'protected source overlap'); ALLOWED.{db}[{eid}]={{{fields}}}")
         marker="local failures, passes = {}, 0"
         script=replace_once(script,marker,chr(10).join(rules)+chr(10)+marker)
-        checks=chr(10).join(f"    assert(QuestieDB.questData[{q}]==nil, 'inherited collision')" for q in rows)
+        checks=chr(10).join([*(f"    assert(QuestieDB.questData[{q}]==nil, 'inherited collision')" for q in rows),
+                              *(f"    assert(QuestieDB.objectData[{q}]==nil, 'inherited object collision')" for q in sorted(new_object_ids))])
         script=replace_once(script,"    local t0 = os.clock()",checks+chr(10)+"    local t0 = os.clock()")
         addition=chr(10).join(["","-- ISOLATED staging only; do not install.","do","local candidates=(function()",lua,"end)()",
             "local custom=assert(NQuestieCustomQuestData)",
             "assert(type(custom.revision)=='number' and type(custom.quests)=='table')",
             "for id in pairs(candidates) do assert(custom.quests[id]==nil,'custom collision') end",
             "for id,row in pairs(candidates) do custom.quests[id]=row end","custom.revision=custom.revision+1","end",""])
+        if new_objects:
+            from quest_manager_generate import lua_title
+            addition+=object_provision.generate(new_objects)
+            checks=chr(10).join(f"        assert(QuestieDB.QueryObjectSingle({p['id']},'name')=={lua_title(p['name'])} and QuestieDB.QueryObjectSingle({p['id']},'zoneID')=={p['zoneID']}, 'compiled object mismatch')" for p in new_objects)
+            script=replace_once(script,anchor,checks+chr(10)+anchor)
         staged_bytes=original_data+addition.encode("ascii")
         (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
         correction_bytes=None
@@ -296,6 +308,8 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         compare(base,staged,rows,plan,title_changes)
         staged_sources=source_audit.read(root/"staged.log",source_plan)
         expected_sources={key:dict(value) for key,value in base_sources.items()}
+        for p in new_objects:
+            expected_sources["gameobject",p["id"]]={"exists":True,"points":object_provision.expected_points(p),"drops":[]}
         for p in marker_plans:
             expected_sources[p["kind"],p["id"]]["points"]=marker_stage.expected_points(p)
         if staged_sources!=expected_sources: raise ReviewError("Unexpected compiled source or marker change.")
@@ -314,6 +328,8 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
                 "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
                 "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
                                "Overlapping established correction sources refused; native installation not approved."]}
+        if new_objects:
+            result["sourceProvisioning"]={"status":"passed-isolated","objects":new_objects,"nativeValidation":"pending","installationApproved":False}
         if marker_plans:
             result["markerStaging"]={"status":"passed-isolated","selected":[{"kind":p["kind"],"id":p["id"],"proposal":p["proposal"]} for p in marker_plans],
                                      "stagedCorrectionSha256":hash_bytes(correction_bytes),"nativeValidation":"pending","installationApproved":False}
