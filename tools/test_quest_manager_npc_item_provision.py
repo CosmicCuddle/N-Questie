@@ -109,6 +109,38 @@ class ProvisionTests(unittest.TestCase):
         compiled["gameobject",obj]["exists"]=False
         with self.assertRaises(ReviewError):prepare([row],self.rows,compiled)
 
+    def test_bounded_reference_loot_path(self):
+        row=copy.deepcopy(self.row)
+        link=row["lootEvidence"][0]["candidates"][0]
+        leaf=copy.deepcopy(link["path"][0]["row"])
+        first={**leaf,"Item":0,"Reference":-41,"QuestRequired":0}
+        second={**first,"Entry":41,"Reference":42}
+        leaf["Entry"]=42
+        link["path"]=[{"table":"creature_loot_template","row":first},
+                      {"table":"reference_loot_template","row":second},
+                      {"table":"reference_loot_template","row":leaf}]
+        npcs,items=prepare([row],self.rows,self.compiled)
+        self.assertEqual(items[0]["npcDrops"],[OWNER])
+        self.assertEqual(items[0]["objectDrops"],[])
+        self.assertIn("npcDrops={"+str(OWNER)+"}",generate(npcs,items))
+        for index,key,value in ((0,"Reference",43),(1,"GroupId",1),(1,"QuestRequired",1),
+                                (1,"MaxCount",2),(1,"Chance",0),(2,"Reference",1),
+                                (2,"Item",ITEM+1),(2,"LootMode",2),(2,"Chance",0.0000001)):
+            bad=copy.deepcopy(row)
+            bad["lootEvidence"][0]["candidates"][0]["path"][index]["row"][key]=value
+            with self.subTest(index=index,field=key),self.assertRaises(ReviewError):
+                prepare([bad],self.rows,self.compiled)
+        cycle=copy.deepcopy(row)
+        steps=cycle["lootEvidence"][0]["candidates"][0]["path"]
+        steps[1]["row"]["Reference"]=41
+        steps[2]["row"]["Entry"]=41
+        with self.assertRaises(ReviewError):
+            prepare([cycle],self.rows,self.compiled)
+        broken=copy.deepcopy(row)
+        broken["lootEvidence"][0]["candidates"][0]["path"][1]["table"]="gameobject_loot_template"
+        with self.assertRaises(ReviewError):
+            prepare([broken],self.rows,self.compiled)
+
     def test_conflicting_shared_source_refused(self):
         second=copy.deepcopy(self.row);second["id"]=QUEST+1
         second["dependencies"][0]["template"]["name"]="Conflicting synthetic guide"
