@@ -10,6 +10,7 @@ import generate_custom_quests as generator
 # Existing Linux overlay job supplies Lua 5.1 for the manager candidate contract.
 from test_quest_manager_generate import CandidateGenerationTests
 from test_quest_manager_ordinary import OrdinaryTests
+from test_quest_manager_marker_stage import MarkerStageTests
 
 
 def quest(qid=2001):

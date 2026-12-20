@@ -3,7 +3,7 @@ The compiled old-point guard uses codec equality; raw old coordinates are
 copied unchanged. No owner approval, runtime registration or install output.
 """
 import math
-from quest_manager_marker_candidates import evidence_hash, proposals
+from quest_manager_marker_candidates import proposals
 from quest_manager_review import ReviewError, MAX_ID
 from quest_manager_mapdata import OUTDOOR
 
@@ -47,6 +47,7 @@ def generate(plans,kind):
             for row in p[key]:
                 if len(row)!=3 or any(type(v) is not int for v in row) or not (0<=row[0]<=65535 and 0<=row[1]<=4095 and 0<=row[2]<=4095):
                     raise ReviewError("Invalid marker codec tuple.")
+        if len(p["old"])+len(p["append"])>50000 or len({row[0] for row in p["old"]+p["append"]})>255: raise ReviewError("Marker codec capacity exceeded.")
         if not p["append"] or any(z not in OUTDOOR or (a,b)==(0,0) for z,a,b in p["append"]): raise ReviewError("Unsupported marker addition.")
         if len(set(p["append"]))!=len(p["append"]) or set(p["old"])&set(p["append"]): raise ReviewError("Duplicate marker addition.")
         entries.append(f"    [{eid}]={{old={lua_rows(p['old'])},append={lua_rows(p['append'])}}},")
