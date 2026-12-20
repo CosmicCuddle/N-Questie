@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - "feat/**"
+      - "dev/nquestie-fresh-start-2026-12-18"
   pull_request:
 
 permissions:
@@ -81,7 +82,7 @@ jobs:
       # remain mandatory on the actual current checkout.
       - name: Busted (M1 + M2 specs)
         env:
-          NQ_M2_BASELINE_PROFILE: ${{ (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) && 'stage5-current' || 'historical' }}
+          NQ_M2_BASELINE_PROFILE: ${{ (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) && 'stage5-current' || 'historical' }}
         run: busted -p ".test.lua" tools/validation
 
       - name: M0 negatives still fail as intended
@@ -90,13 +91,13 @@ jobs:
         run: bash tests/test_validate_335_fixtures.sh
 
       - name: Full M0 + real-DB effective export integration (232 checks, 82,431 fields)
-        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) }}
+        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) }}
         env:
           LUA: lua5.1
         run: bash tests/test_nquestie_m2_export_integration.sh
 
       - name: Real-DB coverage report over all compiled quests (aggregate only; manifest to temp)
-        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) }}
+        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) }}
         env:
           LUA: lua5.1
         run: bash tests/test_nquestie_m2_coverage_integration.sh
@@ -104,11 +105,11 @@ jobs:
       - name: Checkout still clean after the tests
         run: test -z "$(git status --porcelain --untracked-files=all)"
 
-  # Mandatory historical suite for the approved isolated current profile.
+  # Mandatory historical suite for the current development profile and integration PRs.
   # The pinned stable revision remains read-only and the original tests
   # retain all their counts, failure checks and frozen assertions.
   historical-baseline:
-    if: ${{ github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects') }}
+    if: ${{ github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -155,7 +156,7 @@ jobs:
 
   dual-regression-gate:
     name: Stage 5 mandatory historical and current M2 gate
-    if: ${{ always() && (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) }}
+    if: ${{ always() && (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) }}
     needs: [m2-framework, historical-baseline]
     runs-on: ubuntu-24.04
     steps:
