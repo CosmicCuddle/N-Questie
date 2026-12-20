@@ -137,6 +137,37 @@ jobs:
           python tools/quest_manager_correction_integration.py $log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Output "NQ_PORTABLE_WINDOWS_GUIDED_COMPILER_PASS"
+      - name: Build self-contained Windows executable after native compiler tests
+        shell: pwsh
+        run: |
+          python -m pip install -r tools/quest_manager_requirements.txt "PyInstaller==6.22.3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $resources = Join-Path $env:RUNNER_TEMP "nq-portable-resources"
+          python tools/quest_manager_bundled.py "$env:GITHUB_WORKSPACE" "$env:RUNNER_TEMP/nq-portable-lua" $resources
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name NAXX-Quest-Manager-Portable --add-data "${resources}:nq-portable" --distpath "$env:RUNNER_TEMP/nq-portable-dist" --workpath "$env:RUNNER_TEMP/nq-portable-build" --specpath "$env:RUNNER_TEMP" tools/quest_manager.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:RUNNER_TEMP "nq-portable-dist/NAXX-Quest-Manager-Portable.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Portable executable missing" }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $exe
+      - name: Exercise self-contained executable without external Git or Lua
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "nq-portable-dist/NAXX-Quest-Manager-Portable.exe"
+          # Run the frozen application from a separate empty directory with
+          # no external compiler paths or ambient Lua initialization.
+          $scratch = Join-Path $env:RUNNER_TEMP "nq-portable-smoke-cwd"
+          New-Item -ItemType Directory -Path $scratch -ErrorAction Stop | Out-Null
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          Remove-Item Env:LUA_PATH,Env:LUA_CPATH,Env:LUA_INIT -ErrorAction SilentlyContinue
+          foreach ($mode in @("--smoke-test","--portable-smoke-test")) {
+            $proc = Start-Process -FilePath $exe -ArgumentList $mode -WorkingDirectory $scratch -PassThru
+            if (!$proc.WaitForExit(360000)) { Stop-Process -Id $proc.Id -Force; throw "Portable packaged smoke timed out: $mode" }
+            if ($proc.ExitCode -ne 0) { throw "Portable packaged smoke failed: $mode exit $($proc.ExitCode)" }
+          }
+          Write-Output "NQ_MANAGER_PORTABLE_EXE_END_TO_END_PASS"
+      # Do not retain/distribute the portable executable until the exact
+      # packaged smoke results have been reviewed by Maintenance.
 
   disposable-mysql:
     if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
