@@ -39,6 +39,7 @@ class App:
         self.drafts = Drafts()
         self.pending_profile = None
         self.master_parent = None
+        self.guided_settings = None
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
         self.status = tk.StringVar(value="Enter quest IDs, then read your world database or choose an offline export.")
@@ -80,6 +81,8 @@ class App:
         self.edit.pack(side="left", padx=8)
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
         self.stop.pack(side="left", padx=8)
+        self.guided_button=ttk.Button(main,text="Prepare N-Questie update",command=self.start_guided,state="disabled")
+        self.guided_button.pack(anchor="w",pady=(0,4))
         draft_buttons = ttk.Frame(advanced)
         draft_buttons.pack(fill="x", pady=(0, 8))
         self.save_drafts_button = ttk.Button(draft_buttons, text="Save drafts to file",
@@ -162,6 +165,12 @@ class App:
         self.details.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.details.pack(fill="both", expand=True)
+        def size_selected_tab(_event=None):
+            selected=tabs.select()
+            if selected:
+                tabs.configure(height=tabs.nametowidget(selected).winfo_reqheight())
+        tabs.bind("<<NotebookTabChanged>>",size_selected_tab)
+        root.after_idle(size_selected_tab)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
 
@@ -434,6 +443,7 @@ class App:
         self.verify_package_button.configure(state="disabled")
         self.approval_button.configure(state="disabled")
         self.compiler_button.configure(state="disabled")
+        self.guided_button.configure(state="disabled")
         self.test_bundle_button.configure(state="disabled")
         self.verify_test_button.configure(state="disabled")
         self.recover_test_button.configure(state="disabled")
@@ -733,6 +743,34 @@ class App:
         ttk.Button(actions,text="Confirm isolated staging only",command=confirm).pack(side="left")
         ttk.Button(actions,text="Cancel",command=window.destroy).pack(side="right")
 
+    def start_guided(self):
+        if self.busy or not self.records or len(self.drafts): return
+        if self.guided_settings is None:
+            checkout=filedialog.askdirectory(parent=self.root,title="One-time session setup: trusted N-Questie development Git checkout",mustexist=True)
+            if not checkout: return
+            import os
+            pattern="*.exe" if os.name=="nt" else "*"
+            paths=[]
+            for name,label in (("git","Git"),("lua","Lua 5.1 with bit32")):
+                try: selected=compiler_stage.executable(name)
+                except ReviewError:
+                    selected=filedialog.askopenfilename(parent=self.root,title=f"Select trusted {label} executable",filetypes=[("Executable",pattern)])
+                    if not selected: return
+                paths.append(selected)
+            if not messagebox.askyesno("Trusted compiler setup","Use these trusted local tools and checkout to compile a disposable development copy? No server or live addon writes.",parent=self.root): return
+            self.guided_settings=(checkout,*paths)
+        checkout,git_path,lua_path=self.guided_settings
+        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=test_bundle.SUFFIX,initialfile="N-Questie-update.nqtest.zip",filetypes=[("Private test bundle","*.nqtest.zip")])
+        if not target: return
+        if not messagebox.askyesno("Prepare test update",f"Analyse and compile the {len(self.records)} imported quests? Technical intermediate files will be managed automatically. Existing or unsupported quests will be refused rather than overwritten. No installation or release approval.",parent=self.root): return
+        import copy
+        records=copy.deepcopy(self.records)
+        def work():
+            workspace,paths,report=compiler_stage.prepare_guided(records,repo=checkout,git_exe=git_path,lua_exe=lua_path)
+            return (paths,checkout,git_path,lua_path,target,report,workspace)
+        self.launch(work,folder_recovery=True,marker_preview=True)
+        self.status.set("Preparing review, validation and rollback automatically. Private test only.")
+
     def compile_staging(self,test_output=False):
         if self.busy:
             return
@@ -779,7 +817,8 @@ class App:
         self.status.set("Validating exact inputs and compiling disposable baseline and staged data. No live addon writes.")
 
     def confirm_marker_bundle(self,value):
-        paths,checkout,git_path,lua_path,target,report=value
+        paths,checkout,git_path,lua_path,target,report=value[:6]
+        workspace=value[6] if len(value)>6 else None
         # The compiler will independently recheck the exact receipt and every
         # selected proposal. This UI never grants native or install approval.
         candidates={}; conflicts=set(); blocked=set()
@@ -820,6 +859,10 @@ class App:
         tree.bind("<<TreeviewSelect>>",show_details);show_details()
         ttk.Label(dialog,text=f"{len(keys)} reviewable entities. {len(blocked|conflicts)} unavailable or conflicting entities omitted. Unresolved source observations remain in the compiler report.",wraplength=720).pack(padx=12,pady=4)
         actions=ttk.Frame(dialog);actions.pack(fill="x",padx=12,pady=8)
+        def cancel_review():
+            dialog.destroy()
+            if workspace is not None: workspace.cleanup()
+        dialog.protocol("WM_DELETE_WINDOW",cancel_review)
         def build_selected():
             selected=[{"kind":keys[int(i)][0],"id":keys[int(i)][1],"proposal":candidates[keys[int(i)]]} for i in tree.selection()]
             if len(selected)>100:
@@ -827,14 +870,17 @@ class App:
             if not messagebox.askyesno("Confirm private test package",f"Compile {len(report['addedRecords'])} quests and {len(selected)} explicitly selected marker entities in a disposable checkout? No installation or release approval.",parent=dialog): return
             dialog.destroy()
             def work():
-                result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,
-                    bundle_target=target,marker_selection=selected or None)
-                checked=test_bundle.verify(target)
-                return f"Private test bundle verified: {len(result['addedRecords'])} quests, {len(selected)} marker entities, {len(checked['changedFiles'])} changed files. Native testing pending."
+                try:
+                    result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,
+                        bundle_target=target,marker_selection=selected or None)
+                    checked=test_bundle.verify(target)
+                    return f"Private test bundle verified: {len(result['addedRecords'])} quests, {len(selected)} marker entities, {len(checked['changedFiles'])} changed files. Native testing pending."
+                finally:
+                    if workspace is not None: workspace.cleanup()
             self.launch(work,folder_recovery=True)
             self.status.set("Rechecking exact inputs and selected markers; building private test and rollback copies.")
         ttk.Button(actions,text="Build test package",command=build_selected).pack(side="left")
-        ttk.Button(actions,text="Cancel",command=dialog.destroy).pack(side="right")
+        ttk.Button(actions,text="Cancel",command=cancel_review).pack(side="right")
 
     def verify_test_bundle(self):
         if self.busy: return
@@ -1115,6 +1161,7 @@ class App:
         self.verify_package_button.configure(state="disabled" if self.busy else "normal")
         self.approval_button.configure(state="disabled" if self.busy else "normal")
         self.compiler_button.configure(state="disabled" if self.busy else "normal")
+        self.guided_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.test_bundle_button.configure(state="disabled" if self.busy else "normal")
         self.verify_test_button.configure(state="disabled" if self.busy else "normal")
         self.recover_test_button.configure(state="disabled" if self.busy else "normal")
