@@ -25,6 +25,7 @@ import quest_manager_stage as compiler_stage
 import quest_manager_test_bundle as test_bundle
 import quest_manager_toolchain as toolchain
 import quest_manager_bundled as bundled
+from quest_manager_source_audit import review_lines as source_review_lines
 
 
 class App:
@@ -946,6 +947,7 @@ class App:
                 if not comparison["differences"]:lines.append("No differences observed in the compared fields.")
                 if comparison["unavailable"]:lines.extend(["","Unavailable: "+", ".join(comparison["unavailable"])])
                 lines.extend(["",comparison["notCompared"]])
+            lines.extend(source_review_lines(report.get("sourceMarkerReview",{}),entry["id"]))
             text.configure(state="normal");text.delete("1.0","end");text.insert("1.0",chr(10).join(lines));text.configure(state="disabled")
         tree.bind("<<TreeviewSelect>>",show)
         if outcomes:tree.selection_set("0");show()
