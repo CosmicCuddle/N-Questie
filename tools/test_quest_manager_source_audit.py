@@ -1,0 +1,30 @@
+import tempfile
+import unittest
+from pathlib import Path
+from quest_manager_source_audit import read, reconcile, compare_spawn, TOLERANCE
+from quest_manager_review import ReviewError
+
+class SourceAuditTests(unittest.TestCase):
+    def test_quantised_candidate_and_ambiguity(self):
+        candidate={"areaId":1519,"uiMapID":1453,"questieMapStatus":"candidate only","questiePercentX":20,"questiePercentY":30}
+        spawn={"raw":{"guid":1},"mapCandidates":[candidate]}
+        self.assertEqual(compare_spawn(spawn,[(1519,20+TOLERANCE/2,30),(1519,20.2,30),(12,20,30)]),[0])
+        self.assertEqual(compare_spawn(spawn,[(1519,20,30),(1519,20,30)]),[0,1])
+        self.assertEqual(compare_spawn(spawn,[(1519,-1,-1)]),[])
+        self.assertEqual(compare_spawn({"raw":{"guid":2}},[(1519,20,30)]),[])
+    def test_source_discrepancies_not_approved(self):
+        rows=[{"id":9,"dependencies":[{"type":"item","id":10},{"type":"npc","id":20,"spawns":[{"raw":{"guid":1}}]}],
+               "lootEvidence":[{"item":10,"candidates":[{"owner":{"type":"npc","id":20}}]}]}]
+        compiled={("item",10):{"exists":True,"points":[],"drops":[("npcDrops",21),("vendors",22)]},
+                  ("npc",20):{"exists":True,"points":[(1519,20,30)],"drops":[]}}
+        report=reconcile(rows,compiled);item,npc=report["records"][0]["entities"]
+        self.assertEqual(item["serverOnly"],[("npc",20)])
+        self.assertEqual(item["clientOnly"],[("npc",21)])
+        self.assertEqual(npc["status"],"marker review required")
+        self.assertFalse(report["markerApproval"])
+    def test_parse_complete_and_refuse_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.log"
+            path.write_text("NQ_MANAGER_SOURCE npc 20 1\nNQ_MANAGER_POINT npc 20 1519 20.000000 30.000000\n")
+            self.assertEqual(read(path,{("npc",20)})[("npc",20)]["points"],[(1519,20,30)])
+            with self.assertRaises(ReviewError): read(path,{("npc",20),("item",10)})

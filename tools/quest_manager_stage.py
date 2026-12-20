@@ -24,6 +24,7 @@ from quest_manager_ordinary import convert, generate
 from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes, json_bytes, baseline_inventory
 from quest_manager_review import ReviewError
 import quest_manager_test_bundle as test_bundle
+import quest_manager_source_audit as source_audit
 
 DATA=Path("Compat/NQuestieCustomQuestData.lua")
 VALIDATOR=Path("cli/validate-335.lua")
@@ -209,15 +210,17 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
     original=projection(evidence)
     if original[-1]!=binding["evidenceSha256"]: raise ReviewError("Selected evidence changed.")
     rows={r["id"]:convert(r)[0] for r in selected};plan=relation_plan(rows)
+    source_plan=source_audit.plan(selected)
     with tempfile.TemporaryDirectory(prefix="nq-receipt-compile-") as directory:
         root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding,git_exe)
         preflight(lua_exe,root)
         original_data=(root/DATA).read_bytes()
         validator=(root/VALIDATOR).read_text(encoding="utf-8")
         anchor="        check(Q(1203, \"questLevel\") == 35 and Q(1203, \"requiredLevel\") == 30, \"compiled 1203 levels 30/35\")"
-        script=replace_once(validator,anchor,diagnostic(plan)+chr(10)+anchor)
+        script=replace_once(validator,anchor,diagnostic(plan)+chr(10)+source_audit.diagnostic(source_plan)+chr(10)+anchor)
         (root/VALIDATOR).write_text(script,encoding="utf-8")
         base=run_compile(root,root/"baseline.log",lua_exe)
+        base_sources=source_audit.read(root/"baseline.log",source_plan)
         if base[:4]!=original[:4]: raise ReviewError("Fresh compiled baseline differs from review evidence.")
         rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
         for kind,eid in sorted({(k,n) for k,n,_ in plan}):
@@ -238,6 +241,9 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
         staged=run_compile(root,root/"staged.log",lua_exe)
         compare(base,staged,rows,plan)
+        staged_sources=source_audit.read(root/"staged.log",source_plan)
+        if staged_sources!=base_sources: raise ReviewError("Existing compiled item sources or map points changed.")
+        source_review=source_audit.reconcile(selected,staged_sources)
         for name,entry in expected.items():
             wanted=hash_bytes(staged_bytes) if name==DATA.as_posix() else entry["sha256"]
             if sha_file(root/name)!=wanted or sha_file(repo/name)!=entry["sha256"]: raise ReviewError("Unexpected runtime file change.")
@@ -245,7 +251,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         result={"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
                 "compilerValidation":"passed-isolated","baselineCompiledSha256":base[-1],"stagedCompiledSha256":staged[-1],
                 "stagedCustomDataSha256":hash_bytes(staged_bytes),"baselineRuntimeSha256":hash_bytes(json_bytes({name:entry["sha256"] for name,entry in expected.items()})),"existingRecords":len(base[0]),
-                "addedRecords":sorted(rows),"protectedHiddenIds":len(base[1]),
+                "addedRecords":sorted(rows),"protectedHiddenIds":len(base[1]),"sourceMarkerReview":source_review,
                 "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
                 "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
                                "Overlapping established correction sources refused; native installation not approved."]}

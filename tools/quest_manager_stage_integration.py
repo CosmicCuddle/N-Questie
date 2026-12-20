@@ -72,6 +72,14 @@ def main(log):
                         name=path.relative_to(base).as_posix()
                         assert (destination/"Questie-335"/name).read_bytes()==z.read(prefix+name)
         print("NQ_MANAGER_TEST_BUNDLE_RECOVERY_PASS filesPerCopy=574 copies=2")
+        audit=report["sourceMarkerReview"]
+        assert audit["markerApproval"] is False and len(audit["records"])==3
+        entities=[e for r in audit["records"] for e in r["entities"]]
+        assert any(e["type"]=="npc" and e["clientExists"] and e["compiledPoints"] for e in entities)
+        assert any(e["type"]=="gameobject" and e["clientExists"] and e["compiledPoints"] for e in entities)
+        assert any(e["type"]=="item" and e["id"]==182 and e["clientExists"] and e["clientDirectLootOwners"] for e in entities)
+        assert any(e.get("status")=="marker review required" for e in entities)
+        print("NQ_MANAGER_COMPILED_SOURCE_MARKER_REVIEW_PASS")
         print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
         assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
         assert report["addedRecords"]==list(IDS) and report["existingRecords"]==9164 and report["protectedHiddenIds"]==1433

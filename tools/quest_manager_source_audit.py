@@ -1,0 +1,107 @@
+"""Read-only source and marker reconciliation against the real compiled client.
+Existing marker evidence is not active spawn, terrain, drop or native proof.
+No entity patches are generated here.
+"""
+import math
+import re
+from pathlib import Path
+from quest_manager_review import ReviewError, MAX_ID
+from quest_manager_mapdata import OUTDOOR
+
+# The actual spawnlist codec uses 12-bit pairs / 40.90. Allow one
+# quantisation step plus six-decimal diagnostic rounding, not a gameplay radius.
+TOLERANCE=1/40.90+0.000002
+MAX_POINTS=50000
+
+def plan(records):
+    wanted=set()
+    for row in records:
+        for e in row.get("dependencies",[]):
+            kind,eid=e.get("type"),e.get("id")
+            if kind not in ("npc","gameobject","item") or type(eid) is not int or not 1<=eid<=MAX_ID:
+                raise ReviewError("Invalid source identity.")
+            wanted.add((kind,eid))
+    if not wanted or len(wanted)>1000: raise ReviewError("Source dependency limit exceeded.")
+    return wanted
+
+def diagnostic(wanted):
+    lines=[]
+    for kind,eid in sorted(wanted):
+        fn={"npc":"QueryNPCSingle","gameobject":"QueryObjectSingle","item":"QueryItemSingle"}[kind]
+        lines.append(f"        do local query=QuestieDB.{fn}; local id={eid}; local exists=query(id,'name')~=nil; print('NQ_MANAGER_SOURCE {kind} {eid} '..(exists and '1' or '0')); if exists then")
+        if kind=="item":
+            lines.append("            for _,field in ipairs({'npcDrops','objectDrops','itemDrops','vendors'}) do local ids=query(id,field) or {}; for _,source in ipairs(ids) do print('NQ_MANAGER_DROP '..id..' '..field..' '..source) end end")
+        else:
+            lines.append(f"            for zone,points in pairs(query(id,'spawns') or {{}}) do for _,point in ipairs(points) do print(string.format('NQ_MANAGER_POINT {kind} {eid} %d %.6f %.6f',zone,point[1],point[2])) end end")
+        lines.append("        end end")
+    return chr(10).join(lines)
+
+def read(path,wanted):
+    result={};count=0
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        m=re.fullmatch(r"NQ_MANAGER_SOURCE (npc|gameobject|item) ([0-9]+) ([01])",line)
+        if m:
+            key=(m[1],int(m[2]))
+            if key not in wanted or key in result: raise ReviewError("Unexpected compiled source.")
+            result[key]={"exists":m[3]=="1","points":[],"drops":[]}
+            continue
+        m=re.fullmatch(r"NQ_MANAGER_POINT (npc|gameobject) ([0-9]+) ([0-9]+) (-?[0-9]+\.[0-9]+) (-?[0-9]+\.[0-9]+)",line)
+        if m:
+            key=(m[1],int(m[2]));zone,x,y=int(m[3]),float(m[4]),float(m[5])
+            if key not in result or not result[key]["exists"] or not 0<=zone<=65535 or not all(math.isfinite(v) and -1<=v<=101 for v in (x,y)):
+                raise ReviewError("Invalid compiled point.")
+            result[key]["points"].append((zone,x,y));count+=1
+        else:
+            m=re.fullmatch(r"NQ_MANAGER_DROP ([0-9]+) (npcDrops|objectDrops|itemDrops|vendors) ([0-9]+)",line)
+            if m:
+                key=("item",int(m[1]));eid=int(m[3])
+                if key not in result or not result[key]["exists"] or not 1<=eid<=MAX_ID: raise ReviewError("Invalid compiled item source.")
+                result[key]["drops"].append((m[2],eid));count+=1
+            elif line.startswith(("NQ_MANAGER_SOURCE ","NQ_MANAGER_POINT ","NQ_MANAGER_DROP ")):
+                raise ReviewError("Malformed compiled source diagnostic.")
+        if count>MAX_POINTS: raise ReviewError("Compiled source evidence exceeds limit.")
+    if set(result)!=wanted: raise ReviewError("Incomplete compiled source evidence.")
+    for entity in result.values():
+        entity["points"].sort();entity["drops"].sort()
+    return result
+
+def compare_spawn(spawn,points):
+    matches=[]
+    for candidate in spawn.get("mapCandidates",[]):
+        if candidate.get("questieMapStatus")!="candidate only": continue
+        zone=candidate.get("areaId");mapping=OUTDOOR.get(zone)
+        if not mapping or candidate.get("uiMapID")!=mapping[0]: continue
+        x,y=candidate.get("questiePercentX"),candidate.get("questiePercentY")
+        if type(x) not in (int,float) or type(y) not in (int,float) or not (0<=x<=100 and 0<=y<=100): continue
+        for index,(z,a,b) in enumerate(points):
+            if z==zone and 0<=a<=100 and 0<=b<=100 and max(abs(a-x),abs(b-y))<=TOLERANCE:
+                matches.append(index)
+    return sorted(set(matches))
+
+def reconcile(records,compiled):
+    review=[]
+    for row in records:
+        entities=[]
+        for entity in row.get("dependencies",[]):
+            kind,eid=entity["type"],entity["id"];client=compiled[kind,eid]
+            result={"type":kind,"id":eid,"clientExists":client["exists"]}
+            if kind=="item":
+                owners={(c["owner"]["type"],c["owner"]["id"]) for r in row.get("lootEvidence",[]) if r["item"]==eid for c in r["candidates"] if c.get("owner")}
+                links={(("npc" if f=="npcDrops" else "gameobject"),i) for f,i in client["drops"] if f in ("npcDrops","objectDrops")}
+                result.update(serverStaticOwners=sorted(owners),clientDirectLootOwners=sorted(links),
+                              serverOnly=sorted(owners-links),clientOnly=sorted(links-owners),
+                              otherClientSources=[list(v) for v in client["drops"] if v[0] not in ("npcDrops","objectDrops")],
+                              status="direct-source sets agree" if client["exists"] and owners and owners==links else "source review required")
+            else:
+                points=client["points"];matched=set();spawns=[]
+                for spawn in entity.get("spawns",[]):
+                    indices=compare_spawn(spawn,points);matched.update(indices)
+                    spawns.append({"guid":spawn.get("raw",{}).get("guid"),"matchedClientPointIndices":indices,
+                                   "status":"coordinate candidate matches" if len(indices)==1 else "ambiguous" if indices else "unmatched or unconverted"})
+                result.update(compiledPoints=[list(v) for v in points],serverSpawns=spawns,
+                              unmatchedClientPoints=[index for index in range(len(points)) if index not in matched],
+                              status="coordinate candidates agree" if client["exists"] and spawns and points and all(len(v["matchedClientPointIndices"])==1 for v in spawns) and len(matched)==len(points) else "marker review required")
+            entities.append(result)
+        review.append({"id":row["id"],"entities":entities})
+    return {"records":review,"coordinateTolerancePercent":TOLERANCE,"status":"static review only",
+            "markerApproval":False,"nativeValidation":"pending","limitations":["No new pins or entity corrections generated.","Static coordinates and loot links do not establish active spawn, terrain zone, conditions or eligibility."]}
