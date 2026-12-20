@@ -93,6 +93,51 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  portable-windows-compiler:
+    # Development-only verification; do not distribute until this path passes.
+    if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Obtain pinned upstream source archives
+        shell: pwsh
+        run: |
+          $lua = Join-Path $env:RUNNER_TEMP "lua-5.1.5.tar.gz"
+          $bit = Join-Path $env:RUNNER_TEMP "bit32-5.3.5-1.src.rock"
+          Invoke-WebRequest -Uri "https://www.lua.org/ftp/lua-5.1.5.tar.gz" -OutFile $lua
+          Invoke-WebRequest -Uri "https://luarocks.org/bit32-5.3.5-1.src.rock" -OutFile $bit
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $lua).Hash.ToLowerInvariant() -ne "2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333") { throw "Lua source pin mismatch" }
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bit).Hash.ToLowerInvariant() -ne "5d820979918637c2b86e1b0a55002bcfc2fa649469bc50e47aa954ea9fde499d") { throw "bit32 source pin mismatch" }
+      - name: Build portable x64 Lua with statically linked bit32
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC x64 tools unavailable" }
+          Import-Module (Join-Path $vs "Common7/Tools/Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          python tools/quest_manager_build_lua.py "$env:RUNNER_TEMP/lua-5.1.5.tar.gz" "$env:RUNNER_TEMP/bit32-5.3.5-1.src.rock" "$env:RUNNER_TEMP/nq-portable-lua"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate actual Questie baseline using portable Windows Lua
+        shell: pwsh
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP "nq-portable-lua"
+          $env:PATH = "$portable;$env:PATH"
+          $env:LUA_PATH = "./?.lua;./?/init.lua"
+          $env:LUA_CPATH = "$portable/no-dynamic-modules/?.dll"
+          $log = Join-Path $env:RUNNER_TEMP "nq-portable-m0.log"
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'tools'); import quest_manager_stage as s; lua=s.executable('lua'); s.preflight(lua,Path.cwd()); result=s.run_compile(Path.cwd(),Path(sys.argv[1]),lua); assert len(result[0])==9164 and len(result[1])==1433; print('NQ_PORTABLE_WINDOWS_M0_PASS')" $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/quest_manager_stage_integration.py $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/quest_manager_correction_integration.py $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "NQ_PORTABLE_WINDOWS_GUIDED_COMPILER_PASS"
+
   disposable-mysql:
     if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
     runs-on: ubuntu-24.04
