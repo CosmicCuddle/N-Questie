@@ -43,11 +43,57 @@ for log in "$T/r1.out" "$T/r2.out"; do
     done
     grep -Eq '^source data unchanged \(fingerprint\) +yes$' "$log"
     grep -Eq '^repeat run aggregate identical +yes$' "$log"
+    while read -r value label; do
+        grep -Eq "^ *$label +$value$" "$log"
+    done <<'ROUNDTRIP'
+9164 compiled quest IDs
+8406 m1 SUPPORTED \(v1 representable\)
+758 m1 UNSUPPORTED_BY_RULES \(v1 unsupported\)
+8406 v1 equivalence: quests compared
+801 extra refs \(occurrences\)
+466 extra refs monster
+335 extra refs object
+0 extra refs item
+730 extra objective entries
+632 quests with extra objectives
+78 spawn-only extra entries
+696 extra objectiveIndex 0
+5 extra objectiveIndex past DB objectives
+181 reputation pairs
+22 reputation pairs with value 0
+16 killCreditFirst quests
+0 killCreditFirst flagged, nothing reordered
+10 duplicate objective occurrences
+9 duplicate creature
+1 duplicate object
+359 reason EXTRA_CREATURE_REF \(quests\)
+243 reason EXTRA_OBJECT_REF \(quests\)
+181 reason REPUTATION_OBJECTIVE \(quests\)
+16 reason KILLCREDIT_FIRST_REORDER \(quests\)
+7 reason DUPLICATE_CREATURE \(quests\)
+1 reason DUPLICATE_OBJECT \(quests\)
+801 unsupported no-loss refs
+466 unsupported no-loss monster
+335 unsupported no-loss object
+181 unsupported no-loss reputation
+22 unsupported no-loss reputationZero
+16 unsupported no-loss killCreditFirst
+10 unsupported no-loss duplicates
+ROUNDTRIP
+    test "$(grep -c '^  reason ' "$log")" = 6
+    if grep -Eq 'build error:|[0-9]{4,} *:|quest [0-9]' "$log"; then
+        echo 'Unexpected per-record or error output in round-trip aggregate' >&2; exit 1
+    fi
 done
 grep -vE '^(cpu seconds|lua heap)' "$T/r1.out" >"$T/r1.stable"
 grep -vE '^(cpu seconds|lua heap)' "$T/r2.out" >"$T/r2.stable"
 cmp "$T/r1.stable" "$T/r2.stable"
 echo "NQ_CURRENT_M2_ROUNDTRIP_PASS quests=9164 differences=0"
+for log in "$T/r1.err" "$T/r2.err"; do
+    grep -Fq 'PASS: 673 checks' "$log"
+    grep -Fq '82476 quest fields compared, 0 mismatches' "$log"
+    grep -Fq 'v2 round trip PASS (read-only, nothing written)' "$log"
+done
 # Both exports must pass the real compiler and safe writer.
 for dir in a b; do
     run NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/$dir/v2.lua" >"$T/$dir.out" 2>"$T/$dir.err"
@@ -108,6 +154,16 @@ assert(not a:read("*a"):find("ID = ",1,true),"aggregate carries per-quest data")
 LUA
 grep -Fq 'PASS: 673 checks' "$T/cov.err"
 grep -Fq '82476 quest fields compared, 0 mismatches' "$T/cov.err"
+cat "$T/cov.out" "$T/cov.err" >"$T/coverage-log"
+grep -q 'not an export' "$T/coverage-log"
+grep -Eq '^total quests +9164$' "$T/coverage-log"
+grep -Eq '^unclassified +0$' "$T/coverage-log"
+grep -Eq '^v1 representable +8406$' "$T/coverage-log"
+grep -Eq '^v1 unsupported \(unique\) +758$' "$T/coverage-log"
+grep -Eq '^  KILLCREDIT_FIRST_REORDER +16 / +16 ' "$T/coverage-log"
+grep -q '^reconciled:' "$T/coverage-log"
+grep -Fq 'questData  records=9158 ' "$T/coverage-log"
+grep -Fq 'questData IDs added by N-Questie: 109681,109684,1207,1208,1209,2001; removed: none' "$T/coverage-log"
 echo "NQ_CURRENT_M2_COVERAGE_CONTENT_PASS"
 "$LUA" tests/check_m2_v2_export_file.lua coverage "$T/a/v2.lua" "$T/coverage/manifest.lua" >"$T/compare"
 grep -qx 'compared=9164' "$T/compare"
@@ -134,6 +190,7 @@ done <<'VERIFY'
 8406 v1 equivalence: quests compared
 VERIFY
 grep -Eq '^file provenance matches this checkout +yes$' "$T/verify.out"
+grep -Eq '^file harnessVersion +1\.3\.0$' "$T/verify.out"
 grep -Eq '^write/process attempts blocked +0$' "$T/verify.out"
 "$LUA" tests/check_m2_v2_export_file.lua tamper "$T/a/v2.lua" "$T/tamper/v2.lua"
 chmod 600 "$T/tamper/v2.lua"
@@ -232,6 +289,18 @@ refuse_before_compile verify-roundtrip-conflict 'not allowed together with NQ_V2
 # Absence of the mandatory level assertion must also fail before M0.
 refuse_before_compile missing-level-assertion 'NQ_VALIDATE_EXPECT_LEVEL_COUNT must be set' NQ_VALIDATE_EXPECT_LEVEL_COUNT= NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$out"
 echo "NQ_CURRENT_M2_PREFLIGHT_REFUSALS_PASS cases=28"
+# Historical round-trip preflight cases are distinct from the V2 writer.
+refuse_before_compile rt-invalid-value 'NQ_V2_ROUNDTRIP must be 1' NQ_V2_ROUNDTRIP=yes
+refuse_before_compile rt-v1-export 'not allowed together with NQ_EXPORT_EFFECTIVE_OUT' NQ_V2_ROUNDTRIP=1 NQ_EXPORT_EFFECTIVE_OUT="$out" NQ_EXPORT_QUESTS=1203
+refuse_before_compile rt-selection 'not allowed together with NQ_EXPORT_QUESTS' NQ_V2_ROUNDTRIP=1 NQ_EXPORT_QUESTS=1203
+refuse_before_compile rt-force 'not allowed together with NQ_EXPORT_FORCE' NQ_V2_ROUNDTRIP=1 NQ_EXPORT_FORCE=1
+refuse_before_compile rt-coverage 'not allowed together with NQ_COVERAGE_MANIFEST_OUT' NQ_V2_ROUNDTRIP=1 NQ_COVERAGE_MANIFEST_OUT="$out"
+refuse_before_compile rt-v2-export 'not allowed together with NQ_EXPORT_V2_OUT' NQ_V2_ROUNDTRIP=1 NQ_EXPORT_V2_OUT="$out"
+refuse_before_compile rt-schema 'not allowed together with NQ_EXPORT_SCHEMA_VERSION' NQ_V2_ROUNDTRIP=1 NQ_EXPORT_SCHEMA_VERSION=2
+refuse_before_compile rt-fixture 'not allowed together with NQ_VALIDATE_FIXTURE' NQ_V2_ROUNDTRIP=1 NQ_VALIDATE_FIXTURE=tests/fixtures/validate335/missing_quest.lua
+refuse_before_compile rt-skip 'needs the compiled database' NQ_V2_ROUNDTRIP=1 NQ_VALIDATE_SKIP_COMPILE=1
+refuse_before_compile rt-level-pin 'NQ_VALIDATE_EXPECT_LEVEL_COUNT must be set' NQ_V2_ROUNDTRIP=1 NQ_VALIDATE_EXPECT_LEVEL_COUNT=
+echo "NQ_CURRENT_M2_ROUNDTRIP_PREFLIGHT_PASS cases=10"
 # Additional symlink ancestry cases, in synthetic scratch paths.
 mkdir -m 700 "$T/guards/real/inner"
 ln -s "$(pwd -P)/tests" "$T/guards/repolink"
@@ -309,6 +378,15 @@ test -z "$(ls -A "$T/clone-output")"
 clone_snapshot >"$T/clone.after"
 cmp "$T/clone.before" "$T/clone.after"
 verify_refused untracked 'checkout is not clean'
+clone_snapshot >"$T/clone.before"
+if clone_run NQ_EXPORT_EFFECTIVE_OUT="$T/clone-output/v1.lua" NQ_EXPORT_QUESTS=1203 >"$T/dirty-v1.out" 2>"$T/dirty-v1.err"; then
+    echo 'Dirty checkout V1 export accepted' >&2; exit 1
+fi
+grep -Fq 'not clean' "$T/dirty-v1.err"
+test -z "$(ls -A "$T/clone-output")"
+clone_snapshot >"$T/clone.after"
+cmp "$T/clone.before" "$T/clone.after"
+echo "NQ_CURRENT_M2_V1_DIRTY_REFUSAL_PASS"
 rm -- "$T/clone/nq-test-untracked.txt"
 cp -p "$T/clone/README.md" "$T/readme.original"
 printf '\n' >>"$T/clone/README.md"
@@ -319,6 +397,16 @@ git -C "$T/clone" restore --staged -- README.md
 cp -p "$T/readme.original" "$T/clone/README.md"
 test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
 # A clean checkout of the same revision must still verify without writes.
+# Both legacy output modes must also refuse a path in the disposable checkout.
+clone_snapshot >"$T/clone.before"
+if clone_run NQ_EXPORT_EFFECTIVE_OUT="$T/clone/v1.lua" NQ_EXPORT_QUESTS=1203 >"$T/inside-v1.out" 2>"$T/inside-v1.err"; then exit 1; fi
+grep -Fq 'inside the public checkout' "$T/inside-v1.err"
+if clone_run NQ_COVERAGE_MANIFEST_OUT="$T/clone/coverage-manifest.lua" >"$T/inside-cov.out" 2>"$T/inside-cov.err"; then exit 1; fi
+grep -Fq 'coverage: manifest' "$T/inside-cov.err"
+test ! -e "$T/clone/v1.lua" && test ! -e "$T/clone/coverage-manifest.lua"
+clone_snapshot >"$T/clone.after"
+cmp "$T/clone.before" "$T/clone.after"
+echo "NQ_CURRENT_M2_LEGACY_CHECKOUT_REFUSALS_PASS"
 clone_snapshot >"$T/clone.before"
 clone_run NQ_V2_VERIFY_IN="$T/a/v2.lua" >"$T/clone-clean.out" 2>"$T/clone-clean.err"
 grep -Fq 'v2 verify PASS' "$T/clone-clean.err"
@@ -389,6 +477,7 @@ NQ_V1_CURRENT="$T/v1-current/eff.lua" NQ_V1_BASELINE="$T/v1-baseline/eff.lua" \
 local E=dofile("tools/validation/EffectiveSchema.lua")
 local X=dofile("tools/validation/EffectiveExport.lua")
 local root=io.popen("pwd -P"):read("*l")
+local Rules=dofile("tools/validation/ObjectiveRules.lua")
 local ids={1203,2001,2784,30,25,28,498,532,553,786}
 local function read(path,revision)
     local d,errs=E.LoadFile(path,root,{expectKind="effective",expectCorrectionCount=58})
@@ -396,6 +485,9 @@ local function read(path,revision)
     local p=d.provenance
     assert(p.m0Checks==673 and p.sourceCommit==revision and p.sourceDirty==false)
     assert(p.tocInterface==30300 and p.harnessVersion=="1.3.0")
+    assert(p.harness=="validate-335" and p.correctionCount==58 and p.nQuestieDataRevision>=1)
+    local server=Rules.FromQuestTemplateRow({ID=1203,RequiredItemId1=3853,RequiredItemCount1=1})
+    assert(Rules.Worst(Rules.Compare(server,E.ToQuestieRecord(d.quests[1])))=="EXPECTED_REPRESENTATION_DIFF")
     assert(#d.quests==#ids and p.questCount==#ids)
     for i,q in ipairs(d.quests) do assert(q.ID==ids[i],"selection order changed") end
     return X.Serialize(d.quests)
