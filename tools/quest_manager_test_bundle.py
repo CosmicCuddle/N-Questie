@@ -86,6 +86,21 @@ def staged_hashes(report):
             if proposal.get("markerApproval") is not False or proposal.get("nativeValidation")!="pending" or not isinstance(proposal.get("proposedAppend"),list) or not proposal["proposedAppend"] or proposal.get("unresolved")!=[]:
                 raise ReviewError("Invalid reviewed marker proposal.")
         hashes[CORRECTION]=marker["stagedCorrectionSha256"]
+    if "titleStaging" in report:
+        title=report["titleStaging"]
+        if not isinstance(title,dict) or set(title)!={"status","binding","changedIds","stagedCorrectionSha256","nativeValidation","installationApproved"} or title["status"]!="passed-isolated" or title["nativeValidation"]!="pending" or title["installationApproved"] is not False:
+            raise ReviewError("Invalid combined title staging report.")
+        # Reuse the strict title-only scope validator. Both correction types
+        # share the exact same final append-only correction file.
+        scope=staged_hashes({"format":"naxx-quest-title-compile-v1","compilerValidation":"passed-isolated",
+            "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
+            "binding":title["binding"],"changedIds":title["changedIds"],"stagedCorrectionSha256":title["stagedCorrectionSha256"]})
+        added=report.get("addedRecords")
+        if not isinstance(added,list) or set(added)&set(title["changedIds"]):
+            raise ReviewError("Combined title and addition identities overlap.")
+        if CORRECTION in hashes and hashes[CORRECTION]!=scope[CORRECTION]:
+            raise ReviewError("Combined correction hash differs across scopes.")
+        hashes.update(scope)
     if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{64}",value) for value in hashes.values()):
         raise ReviewError("Invalid staged file hash.")
     return hashes
