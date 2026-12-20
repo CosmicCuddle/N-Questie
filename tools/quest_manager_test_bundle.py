@@ -19,6 +19,7 @@ SUFFIX=".nqtest.zip"
 STAGED="test-only/Questie-335/"
 ROLLBACK="rollback-reference/Questie-335/"
 DATA="Compat/NQuestieCustomQuestData.lua"
+CORRECTION="Compat/NQuestieExistingQuestCorrections.lua"
 MANIFEST="manifest.json"
 REPORT="compiler-report.json"
 NOTICE="READ-ME.txt"
@@ -35,6 +36,33 @@ def runtime_name(name):
     path=relative_name(name)
     if name not in REQUIRED and (len(path.parts)<2 or path.parts[0] not in ROOTS or path.suffix.lower() not in EXTENSIONS):
         raise ReviewError("Unsupported test bundle member.")
+
+def staged_hashes(report):
+    """Accept exactly the existing quest-only or reviewed quest+marker scope."""
+    if not isinstance(report,dict) or report.get("format")!="naxx-quest-compile-report-v1" or report.get("compilerValidation")!="passed-isolated" or report.get("generationApproved") is not False or report.get("installationApproved") is not False or report.get("nativeValidation")!="pending":
+        raise ReviewError("Missing matching isolated compiler report.")
+    hashes={DATA:report.get("stagedCustomDataSha256")}
+    if "markerStaging" in report:
+        marker=report["markerStaging"]
+        if not isinstance(marker,dict) or set(marker)!={"status","selected","stagedCorrectionSha256","nativeValidation","installationApproved"} or marker["status"]!="passed-isolated" or marker["nativeValidation"]!="pending" or marker["installationApproved"] is not False:
+            raise ReviewError("Invalid isolated marker staging report.")
+        selected=marker["selected"]
+        if not isinstance(selected,list) or not 1<=len(selected)<=100:
+            raise ReviewError("Missing reviewed marker selection.")
+        seen=set()
+        for entry in selected:
+            if not isinstance(entry,dict) or set(entry)!={"kind","id","proposal"} or entry["kind"] not in ("npc","gameobject") or type(entry["id"]) is not int or not 1<=entry["id"]<=16777215 or not isinstance(entry["proposal"],dict):
+                raise ReviewError("Invalid reviewed marker identity.")
+            key=(entry["kind"],entry["id"])
+            if key in seen: raise ReviewError("Duplicate marker identity.")
+            seen.add(key)
+            proposal=entry["proposal"]
+            if proposal.get("markerApproval") is not False or proposal.get("nativeValidation")!="pending" or not isinstance(proposal.get("proposedAppend"),list) or not proposal["proposedAppend"] or proposal.get("unresolved")!=[]:
+                raise ReviewError("Invalid reviewed marker proposal.")
+        hashes[CORRECTION]=marker["stagedCorrectionSha256"]
+    if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{64}",value) for value in hashes.values()):
+        raise ReviewError("Invalid staged file hash.")
+    return hashes
 
 def verified_open(z):
     infos=z.infolist();found={};folded=set();total=0;directories={}
@@ -82,13 +110,17 @@ def verified_open(z):
     if len(old)>MAX_FILES or set(old)!=set(new) or not (REQUIRED|{DATA}).issubset(old) or not ROOTS.issubset({p.split("/")[0] for p in old}):
         raise ReviewError("Incomplete or mismatched runtime inventories.")
     if any(sum(r["size"] for r in collection.values())>MAX_TOTAL for collection in (old,new)): raise ReviewError("Runtime exceeds supported size.")
-    changed=[name for name in old if old[name]["sha256"]!=new[name]["sha256"]]
-    if changed!=[DATA]: raise ReviewError("Unexpected staged runtime changes.")
-    base=z.read(ROLLBACK+DATA);candidate=z.read(STAGED+DATA)
-    if not candidate.startswith(base) or len(candidate)<=len(base): raise ReviewError("Original custom data not preserved.")
+    changed=sorted(name for name in old if old[name]["sha256"]!=new[name]["sha256"])
     report=json.loads(z.read(REPORT).decode("utf-8"),object_pairs_hook=_unique)
-    if not isinstance(report,dict) or report.get("format")!="naxx-quest-compile-report-v1" or report.get("compilerValidation")!="passed-isolated" or report.get("generationApproved") is not False or report.get("installationApproved") is not False or report.get("nativeValidation")!="pending" or report.get("stagedCustomDataSha256")!=new[DATA]["sha256"]:
-        raise ReviewError("Missing matching isolated compiler report.")
+    hashes=staged_hashes(report)
+    if set(changed)!=set(hashes):
+        raise ReviewError("Unexpected staged runtime changes.")
+    for name,digest in hashes.items():
+        if new[name]["sha256"]!=digest:
+            raise ReviewError("Staged bytes differ from compiler report.")
+        base=z.read(ROLLBACK+name);candidate=z.read(STAGED+name)
+        if not candidate.startswith(base) or len(candidate)<=len(base):
+            raise ReviewError("Original custom data or corrections not preserved.")
     if report.get("baselineRuntimeSha256")!=hash_bytes(json_bytes({name:row["sha256"] for name,row in old.items()})):
         raise ReviewError("Rollback reference differs from compiled baseline.")
     return {"runtimeFiles":len(old),"changedFiles":changed,"installationApproved":False,"nativeValidation":"pending"},indexed
@@ -107,8 +139,9 @@ def build(target,root,repo,expected,report):
     """Internal publisher called only after successful live compiler checks."""
     target=target_path(target);tmp=None
     try:
-        if report.get("installationApproved") is not False or report.get("compilerValidation")!="passed-isolated":
-            raise ReviewError("Isolated compiler pass required.")
+        hashes=staged_hashes(report)
+        if not set(hashes).issubset(expected):
+            raise ReviewError("Staged file missing from original inventory.")
         with tempfile.NamedTemporaryFile(dir=target.parent,prefix=".nqtest-",suffix=".tmp",delete=False) as stream: tmp=Path(stream.name)
         manifest=[]
         with zipfile.ZipFile(tmp,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=4) as z:
@@ -116,7 +149,7 @@ def build(target,root,repo,expected,report):
                 for name,entry in sorted(expected.items()):
                     runtime_name(name);path=source/name;before=plain(path)
                     if before.st_size>MAX_FILE: raise ReviewError("Oversized runtime file.")
-                    wanted=report["stagedCustomDataSha256"] if prefix==STAGED and name==DATA else entry["sha256"]
+                    wanted=hashes.get(name,entry["sha256"]) if prefix==STAGED else entry["sha256"]
                     digest=hashlib.sha256();count=0;member=prefix+name
                     with path.open("rb") as inp,z.open(member,"w") as out:
                         for block in iter(lambda:inp.read(1024*1024),b""):
