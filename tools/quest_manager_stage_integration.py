@@ -114,7 +114,25 @@ def main(log):
         objrow["issues"]=[]
         for dep in objrow["dependencies"]:
             for spawn in dep.get("spawns",[]):spawn.setdefault("coordinateStatus","unverified")
-        attach([rows[0],objrow],dbc)
+        new_npc,new_item=920312,920313
+        npcrow=rows[0]
+        npcrow["source"]["RequiredNpcOrGo2"]=new_npc
+        npcrow["dependencies"]=[e for e in npcrow["dependencies"] if e["type"]!="npc" or e["id"]!=257]
+        npcrow["dependencies"].append({"type":"npc","id":new_npc,
+            "template":{"entry":new_npc,"name":"Synthetic missing NPC","minlevel":10,"maxlevel":12,"rank":1,"faction":35,"npcflag":2},
+            "spawns":[{"raw":{"guid":920312,"id1":new_npc,"id2":0,"id3":0,"map":physical,"zoneId":1519,"areaId":1519,
+                "phaseMask":1,"spawnMask":1,"position_x":top-height*.55,"position_y":left-width*.45,"position_z":15},
+                "coordinateStatus":"unconverted","availability":"unverified"}]})
+        itemrow=rows[1]
+        itemrow["source"]["RequiredItemId1"]=new_item
+        itemrow["dependencies"]=[e for e in itemrow["dependencies"] if e["type"]!="item" or e["id"]!=182]
+        itemrow["dependencies"].append({"type":"item","id":new_item,"template":{"entry":new_item,"name":"Synthetic missing item","class":12,"subclass":0,"startquest":0},"spawns":[]})
+        owner=next(e for e in itemrow["dependencies"] if e["type"]=="npc" and e["id"]==6)
+        owner["template"]["lootid"]=6
+        itemrow["lootEvidence"]=[{"item":new_item,"candidates":[{"owner":{"type":"npc","id":6},"lootTemplate":6,
+            "scope":"possible-static-loot","availability":"unverified","path":[{"table":"creature_loot_template","row":{
+                "Entry":6,"Item":new_item,"Reference":0,"Chance":100,"QuestRequired":1,"LootMode":1,"GroupId":0,"MinCount":1,"MaxCount":1}}]}]}]
+        attach([npcrow,objrow],dbc)
         # Mixed batch: preserve every requested disposition, but compile only
         # supported new IDs after the GUI explicitly confirms that subset.
         existing={"id":1200,"status":"Review required","name":"Existing synthetic source"}
@@ -154,7 +172,11 @@ def main(log):
         assert len(provisioned)==1 and provisioned[0]["id"]==new_object and provisioned[0]["name"]=="Synthetic missing object"
         assert provisioned[0]["zoneID"]==1519 and len(provisioned[0]["points"])==1
         assert not report["sourceProvisioning"]["installationApproved"]
+        assert [p["id"] for p in report["sourceProvisioning"]["npcs"]]==[new_npc]
+        assert [p["id"] for p in report["sourceProvisioning"]["items"]]==[new_item]
+        assert report["sourceProvisioning"]["items"][0]["npcDrops"]==[6]
         print("NQ_MANAGER_MISSING_GAMEOBJECT_PROVISION_PASS objectives=1 finishers=1 objects=1")
+        print("NQ_MANAGER_MISSING_NPC_ITEM_PROVISION_PASS npcs=1 items=1 directLootOwners=1")
         verified=verify(bundle)
         assert verified["runtimeFiles"]==574 and verified["changedFiles"]==[DATA] and not verified["installationApproved"]
         with zipfile.ZipFile(bundle) as z:
@@ -178,7 +200,7 @@ def main(log):
         entities=[e for r in audit["records"] for e in r["entities"]]
         assert any(e["type"]=="npc" and e["clientExists"] and e["compiledPoints"] for e in entities)
         assert any(e["type"]=="gameobject" and e["clientExists"] and e["compiledPoints"] for e in entities)
-        assert any(e["type"]=="item" and e["id"]==182 and e["clientExists"] and e["clientDirectLootOwners"] for e in entities)
+        assert any(e["type"]=="item" and e["id"]==new_item and e["clientExists"] and e["clientDirectLootOwners"] for e in entities)
         assert any(e.get("status")=="marker review required" for e in entities)
         marker=next(e["markerProposals"] for e in audit["records"][0]["entities"] if e["type"]=="npc" and e["id"]==197)
         assert not marker["markerApproval"] and len(marker["proposedAppend"])==1
