@@ -158,6 +158,14 @@ def main(log):
         # marker on a starter/ender that also receives new reverse links.
         selection=[{"kind":"npc","id":197,"proposal":marker}]
         combined_bundle=root/"combined.nqtest.zip"
+        from quest_manager_review import ReviewError
+        import copy
+        unconfirmed=copy.deepcopy(title_review);unconfirmed["binding"]["proposal"]["records"][0]["operation"]["replacement"]="Changed after review"
+        try:
+            compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle,title_review=unconfirmed)
+        except ReviewError:pass
+        else:raise AssertionError("Changed title review accepted")
+        assert not combined_bundle.exists()
         combined=compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle,title_review=title_review)
         assert combined["titleStaging"]["changedIds"]==[6] and combined["titleStaging"]["binding"]==title_review["binding"]
         assert combined["titleStaging"]["stagedCorrectionSha256"]==combined["markerStaging"]["stagedCorrectionSha256"]
