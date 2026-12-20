@@ -25,8 +25,10 @@ from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes,
 from quest_manager_review import ReviewError
 import quest_manager_test_bundle as test_bundle
 import quest_manager_source_audit as source_audit
+import quest_manager_marker_stage as marker_stage
 
 DATA=Path("Compat/NQuestieCustomQuestData.lua")
+CORRECTION=Path("Compat/NQuestieExistingQuestCorrections.lua")
 VALIDATOR=Path("cli/validate-335.lua")
 SUFFIX=".nqcompile.json"
 
@@ -194,7 +196,9 @@ def compare(base,staged,rows,plan):
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
-def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None):
+def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None,marker_selection=None):
+    if marker_selection is not None and bundle_target is not None:
+        raise ReviewError("Combined marker test bundle is not supported yet; choose isolated report.")
     if bundle_target is not None: bundle_target=test_bundle.target_path(bundle_target)
     repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
     if any(p.casefold() in ("addons","wtf") for p in repo.parts): raise ReviewError("Choose a separate trusted development checkout.")
@@ -222,11 +226,15 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         base=run_compile(root,root/"baseline.log",lua_exe)
         base_sources=source_audit.read(root/"baseline.log",source_plan)
         if base[:4]!=original[:4]: raise ReviewError("Fresh compiled baseline differs from review evidence.")
+        marker_plans=marker_stage.select_reviewed(selected,base_sources,marker_selection) if marker_selection is not None else []
+        marker_keys={(p["kind"],p["id"]) for p in marker_plans}
         rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
-        for kind,eid in sorted({(k,n) for k,n,_ in plan}):
+        for kind,eid in sorted({(k,n) for k,n,_ in plan}|marker_keys):
             db="npcData" if kind=="npc" else "objectData"
             keys={"questStarts":10,"questEnds":11} if kind=="npc" else {"questStarts":2,"questEnds":3}
-            fields=",".join(f"[{keys[f]}]=true" for k,n,f in sorted(plan) if (k,n)==(kind,eid))
+            allowed={keys[f] for k,n,f in plan if (k,n)==(kind,eid)}
+            if (kind,eid) in marker_keys: allowed.add(7 if kind=="npc" else 4)
+            fields=",".join(f"[{field}]=true" for field in sorted(allowed))
             rules.append(f"assert(ALLOWED.{db}[{eid}]==nil, 'protected source overlap'); ALLOWED.{db}[{eid}]={{{fields}}}")
         marker="local failures, passes = {}, 0"
         script=replace_once(script,marker,chr(10).join(rules)+chr(10)+marker)
@@ -239,13 +247,30 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             "for id,row in pairs(candidates) do custom.quests[id]=row end","custom.revision=custom.revision+1","end",""])
         staged_bytes=original_data+addition.encode("ascii")
         (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
+        correction_bytes=None
+        if marker_plans:
+            additions=[]
+            for kind,db,keys in (("npc","npcData","npcKeys"),("gameobject","objectData","objectKeys")):
+                batch=[p for p in marker_plans if p["kind"]==kind]
+                if not batch: continue
+                additions.extend(["","-- ISOLATED reviewed marker staging only.","do","local candidate=(function()",
+                    marker_stage.generate(batch,kind),"end)()",
+                    f"QuestieCompat.RegisterCorrection('{db}',function()",
+                    "local db=QuestieLoader:ImportModule('QuestieDB')",
+                    f"local result,reason=candidate(db.{db},db.{keys})","assert(result,reason)","return result","end)","end",""])
+            correction_bytes=(root/CORRECTION).read_bytes()+chr(10).join(additions).encode("ascii")
+            (root/CORRECTION).write_bytes(correction_bytes)
         staged=run_compile(root,root/"staged.log",lua_exe)
         compare(base,staged,rows,plan)
         staged_sources=source_audit.read(root/"staged.log",source_plan)
-        if staged_sources!=base_sources: raise ReviewError("Existing compiled item sources or map points changed.")
+        expected_sources={key:dict(value) for key,value in base_sources.items()}
+        for p in marker_plans:
+            expected_sources[p["kind"],p["id"]]["points"]=marker_stage.expected_points(p)
+        if staged_sources!=expected_sources: raise ReviewError("Unexpected compiled source or marker change.")
         source_review=source_audit.reconcile(selected,staged_sources)
         for name,entry in expected.items():
             wanted=hash_bytes(staged_bytes) if name==DATA.as_posix() else entry["sha256"]
+            if correction_bytes is not None and name==CORRECTION.as_posix(): wanted=hash_bytes(correction_bytes)
             if sha_file(root/name)!=wanted or sha_file(repo/name)!=entry["sha256"]: raise ReviewError("Unexpected runtime file change.")
         if verify_receipt(receipt,master,package,evidence)!=binding: raise ReviewError("Bound inputs changed.")
         result={"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
@@ -255,6 +280,9 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
                 "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
                 "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
                                "Overlapping established correction sources refused; native installation not approved."]}
+        if marker_plans:
+            result["markerStaging"]={"status":"passed-isolated","selected":[{"kind":p["kind"],"id":p["id"],"proposal":p["proposal"]} for p in marker_plans],
+                                     "stagedCorrectionSha256":hash_bytes(correction_bytes),"nativeValidation":"pending","installationApproved":False}
         if bundle_target is not None:
             test_bundle.build(bundle_target,root,repo,expected,result)
         return result
