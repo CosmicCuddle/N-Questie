@@ -84,6 +84,32 @@ class IntegratedLinearChainTests(unittest.TestCase):
         self.assertEqual(eligible,[])
         self.assertEqual([r["status"] for r in outcomes],["Needs review","Existing quest","Needs review"])
 
+    def test_independent_chain_not_blocked_by_unsupported_chain(self):
+        from quest_manager_editor import Drafts
+        from quest_manager_ordinary import generate, linked_components
+        from quest_manager_stage import classify_guided
+        other=[fixture(q,"npc") for q in (931101,931102)]
+        other[0]["addon"]["NextQuestID"]=931102
+        other[1]["addon"]["PrevQuestID"]=-931101
+        attach(other,[931101],[(931101,"NextQuestID",931102),(931102,"PrevQuestID",-931101)])
+        records=self.rows+other+[fixture(931103,"npc")]
+        self.assertEqual([[r["id"] for r in c] for c in linked_components(records)],
+                         [[920301,920302,920303],[931101,931102]])
+        eligible,outcomes=classify_guided(records,{},set())
+        self.assertEqual([r["id"] for r in eligible],[920301,920302,920303,931103])
+        self.assertEqual([r["status"] for r in outcomes],["New quest"]*3+["Needs review"]*2+["New quest"])
+        lua,_=generate(eligible,Drafts(),self.log)
+        self.assertIn("preQuestSingle = {920301}",lua)
+        self.assertNotIn("[931101]",lua)
+        self.assertNotIn("[931102]",lua)
+        # An unsupported incoming edge to the otherwise supported chain
+        # must join the components and prevent a partial import.
+        other[0]["addon"]["NextQuestID"]=920301
+        attach(records,[920301,931101],[(920301,"NextQuestID",920302),(920302,"NextQuestID",920303),
+                                       (931101,"NextQuestID",920301),(931102,"PrevQuestID",-931101)])
+        eligible,outcomes=classify_guided(records,{},set())
+        self.assertEqual([r["id"] for r in eligible],[931103])
+
     def test_actual_loader_compiler(self):
         import shutil
         import subprocess
