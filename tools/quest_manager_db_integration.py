@@ -58,8 +58,8 @@ def sql_fixture():
     table("gameobject_template", ("entry", "name", "type", "Data1"), {"entry": 7, "name": "Object", "type": 3, "Data1": 13})
     table("item_template", ("entry", "name", "startquest"), {"entry": 7, "name": "Item", "startquest": 2001})
     table("creature", SPAWN_FIELDS + ("id1", "id2", "id3"),
-          dict(guid=22, id1=5, id2=7, map=0, position_x=100, phaseMask=1, spawnMask=1))
-    table("gameobject", SPAWN_FIELDS + ("id",), dict(guid=22, id=7, map=0, position_y=200, phaseMask=1, spawnMask=1))
+          dict(guid=22, id1=5, id2=7, map=0, zoneId=12, areaId=12, position_x=100, phaseMask=1, spawnMask=1))
+    table("gameobject", SPAWN_FIELDS + ("id",), dict(guid=22, id=7, map=0, zoneId=12, areaId=12, position_y=200, phaseMask=1, spawnMask=1))
     table("creature_loot_template", LOOT_FIELDS,
           dict(Entry=12, Item=1, Reference=19, Chance=100, LootMode=1, MinCount=1, MaxCount=1))
     table("reference_loot_template", LOOT_FIELDS,
@@ -137,6 +137,8 @@ def main():
     deps = {(x["type"], x["id"]): x for x in rows[0]["dependencies"]}
     require(set(deps) == {("npc", 7), ("gameobject", 7), ("item", 7)}, "Typed dependency mismatch")
     require(deps["npc", 7]["spawns"][0]["raw"]["id2"] == 7, "Alternate spawn missing")
+    require(int(deps["npc", 7]["spawns"][0]["raw"]["zoneId"]) == 12, "Stored zone missing")
+    require(int(deps["gameobject", 7]["spawns"][0]["raw"]["areaId"]) == 12, "Stored area missing")
     require(deps["gameobject", 7]["spawns"][0]["coordinateStatus"] == "unconverted",
             "Unverified raw coordinate treated as converted")
     require({"type": "item", "id": 7} in rows[0]["relationships"]["starts"], "Item starter missing")

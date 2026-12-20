@@ -39,6 +39,7 @@ class DependencyTests(unittest.TestCase):
                                           ("item", 8), ("item", 9)})
         self.assertIn({"type": "item", "id": 9}, result["relationships"]["starts"])
         self.assertEqual(entities["npc", 7]["spawns"][0]["raw"]["id2"], 7)
+        self.assertEqual(entities["npc", 7]["spawns"][0]["raw"]["zoneId"], 1)
         self.assertEqual(entities["gameobject", 7]["spawns"][0]["raw"]["guid"], 22)
         self.assertEqual(entities["npc", 7]["spawns"][0]["coordinateStatus"], "unconverted")
         self.assertEqual(entities["npc", 7]["spawns"][0]["availability"], "unverified")

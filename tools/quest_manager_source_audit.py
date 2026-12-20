@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from quest_manager_review import ReviewError, MAX_ID
 from quest_manager_mapdata import OUTDOOR
+from quest_manager_marker_candidates import proposals
 
 # The actual spawnlist codec uses 12-bit pairs / 40.90. Allow one
 # quantisation step plus six-decimal diagnostic rounding, not a gameplay radius.
@@ -108,10 +109,10 @@ def reconcile(records,compiled):
                     indices=compare_spawn(spawn,points);matched.update(indices)
                     spawns.append({"guid":spawn.get("raw",{}).get("guid"),"matchedClientPointIndices":indices,
                                    "status":"coordinate candidate matches" if len(indices)==1 else "ambiguous" if indices else "unmatched or unconverted"})
-                result.update(compiledPoints=[list(v) for v in points],serverSpawns=spawns,
+                result.update(markerProposals=proposals(row,entity,client),compiledPoints=[list(v) for v in points],serverSpawns=spawns,
                               unmatchedClientPoints=[index for index in range(len(points)) if index not in matched],
                               status="coordinate candidates agree" if client["exists"] and spawns and points and all(len(v["matchedClientPointIndices"])==1 for v in spawns) and len(matched)==len(points)==len(spawns) else "marker review required")
             entities.append(result)
         review.append({"id":row["id"],"entities":entities})
     return {"records":review,"coordinateTolerancePercent":TOLERANCE,"status":"static review only",
-            "markerApproval":False,"nativeValidation":"pending","limitations":["No new pins or entity corrections generated.","Static coordinates and loot links do not establish active spawn, terrain zone, conditions or eligibility."]}
+            "markerApproval":False,"nativeValidation":"pending","limitations":["Inactive append-only marker proposals only; no runtime entity corrections generated.","Static coordinates and loot links do not establish active spawn, terrain zone, conditions or eligibility."]}

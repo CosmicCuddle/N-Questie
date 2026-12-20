@@ -11,7 +11,7 @@ TABLES = frozenset(("creature_template", "creature", "gameobject_template",
                     "gameobject", "item_template")) | LOOT_TABLES
 MAX_ENTITIES = 1000
 MAX_ROWS = 2000
-SPAWN_FIELDS = ("guid", "map", "position_x", "position_y", "position_z",
+SPAWN_FIELDS = ("guid", "map", "zoneId", "areaId", "position_x", "position_y", "position_z",
                 "orientation", "phaseMask", "spawnMask")
 
 
