@@ -81,4 +81,17 @@ local go=handle.QuerySingle(920303,"objectives")
 assert(#kill[1]==2 and kill[1][1][1]==7712 and kill[1][2][1]==7713)
 assert(item[3][1][1]==6611 and go[2][1][1]==8811)
 assert(handle.QuerySingle(920303,"finishedBy")[2][1]==8811)
+if arg[2]=="linear-chain" then
+    assert(handle.QuerySingle(920301,"preQuestSingle")==nil)
+    local second=handle.QuerySingle(920302,"preQuestSingle")
+    local third=handle.QuerySingle(920303,"preQuestSingle")
+    assert(second and #second==1 and second[1]==920301)
+    assert(third and #third==1 and third[1]==920302)
+    for _,id in ipairs({920301,920302,920303}) do
+        assert(handle.QuerySingle(id,"preQuestGroup")==nil)
+        assert(handle.QuerySingle(id,"parentQuest")==nil)
+        assert(handle.QuerySingle(id,"nextQuestInChain")==nil)
+    end
+    print("NQ_MANAGER_LINEAR_CHAIN_LOADER_COMPILER_PASS quests=3 prerequisites=2")
+end
 print("NQ_MANAGER_ORDINARY_LOADER_COMPILER_PASS kill,item,gameobject")
