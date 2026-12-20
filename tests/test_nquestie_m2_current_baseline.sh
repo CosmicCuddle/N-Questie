@@ -202,6 +202,78 @@ refuse_before_compile verify-roundtrip-conflict 'not allowed together with NQ_V2
 # Absence of the mandatory level assertion must also fail before M0.
 refuse_before_compile missing-level-assertion 'NQ_VALIDATE_EXPECT_LEVEL_COUNT must be set' NQ_VALIDATE_EXPECT_LEVEL_COUNT= NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$out"
 echo "NQ_CURRENT_M2_PREFLIGHT_REFUSALS_PASS cases=28"
+# Additional symlink ancestry cases, in synthetic scratch paths.
+mkdir -m 700 "$T/guards/real/inner"
+ln -s "$(pwd -P)/tests" "$T/guards/repolink"
+guard_snapshot >"$T/guards.before"
+refuse_before_compile symlink-parent 'contains a symlink' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/alias/inner/v2.lua"
+refuse_before_compile symlink-into-checkout 'inside' NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/guards/repolink/v2.lua"
+echo "NQ_CURRENT_M2_SYMLINK_ANCESTRY_PASS cases=2"
+# A private but non-writable output directory must fail after validation.
+mkdir -m 500 "$T/readonly"
+if run NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/readonly/v2.lua" >"$T/readonly.out" 2>"$T/readonly.err"; then
+    chmod 700 "$T/readonly"
+    echo 'Unwritable export destination accepted' >&2; exit 1
+fi
+chmod 700 "$T/readonly"
+grep -Fq 'PASS: 673 checks' "$T/readonly.err"
+grep -Fq 'V2 EXPORT FAILED' "$T/readonly.err"
+test -z "$(ls -A "$T/readonly")"
+echo "NQ_CURRENT_M2_UNWRITABLE_DESTINATION_PASS"
+# All checkout mutations below are confined to a disposable local clone.
+git clone -q --no-hardlinks -- "$(pwd -P)" "$T/clone"
+revision="$(git rev-parse HEAD)"
+git -C "$T/clone" checkout -q --detach "$revision"
+test "$(git -C "$T/clone" rev-parse HEAD)" = "$revision"
+test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
+mkdir -m 700 "$T/clone-output"
+clone_run() { (cd "$T/clone" && run "$@"); }
+clone_snapshot() {
+    (cd "$T/clone" && snapshot)
+    find "$T/clone-output" "$T/a" "$T/home" "$T/tmp" -printf '%p %s %T@ %m\n' | LC_ALL=C sort
+    sha256sum "$T/a/v2.lua"
+}
+verify_refused() {
+    local label="$1" expected="$2"
+    clone_snapshot >"$T/clone.before"
+    if clone_run NQ_V2_VERIFY_IN="$T/a/v2.lua" >"$T/clone-verify.out" 2>"$T/clone-verify.err"; then
+        echo "Unexpected verification acceptance: $label" >&2; exit 1
+    fi
+    grep -Fq "v2 verify: provenance: $expected" "$T/clone-verify.err"
+    if grep -Fq 'v2 verify PASS' "$T/clone-verify.err"; then exit 1; fi
+    if grep -Fq 'N-QUESTIE V2 VERIFY' "$T/clone-verify.out"; then exit 1; fi
+    clone_snapshot >"$T/clone.after"
+    cmp "$T/clone.before" "$T/clone.after"
+    echo "NQ_CURRENT_M2_CLONE_REFUSED $label"
+}
+printf 'synthetic\n' >"$T/clone/nq-test-untracked.txt"
+clone_snapshot >"$T/clone.before"
+if clone_run NQ_EXPORT_SCHEMA_VERSION=2 NQ_EXPORT_V2_OUT="$T/clone-output/v2.lua" >"$T/dirty.out" 2>"$T/dirty.err"; then
+    echo 'Dirty checkout export accepted' >&2; exit 1
+fi
+grep -Fq 'checkout is not clean' "$T/dirty.err"
+test -z "$(ls -A "$T/clone-output")"
+clone_snapshot >"$T/clone.after"
+cmp "$T/clone.before" "$T/clone.after"
+verify_refused untracked 'checkout is not clean'
+rm -- "$T/clone/nq-test-untracked.txt"
+cp -p "$T/clone/README.md" "$T/readme.original"
+printf '\n' >>"$T/clone/README.md"
+verify_refused modified 'checkout is not clean'
+git -C "$T/clone" add -- README.md
+verify_refused staged 'checkout is not clean'
+git -C "$T/clone" restore --staged -- README.md
+cp -p "$T/readme.original" "$T/clone/README.md"
+test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
+# A clean checkout of the same revision must still verify without writes.
+clone_snapshot >"$T/clone.before"
+clone_run NQ_V2_VERIFY_IN="$T/a/v2.lua" >"$T/clone-clean.out" 2>"$T/clone-clean.err"
+grep -Fq 'v2 verify PASS' "$T/clone-clean.err"
+grep -Eq '^file provenance matches this checkout +yes$' "$T/clone-clean.out"
+grep -Eq '^write/process attempts blocked +0$' "$T/clone-clean.out"
+clone_snapshot >"$T/clone.after"
+cmp "$T/clone.before" "$T/clone.after"
+echo "NQ_CURRENT_M2_CLONE_PROVENANCE_PASS"
 snapshot >"$T/after"
 cmp "$T/before" "$T/after"
 test -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)"
