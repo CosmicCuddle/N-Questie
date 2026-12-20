@@ -1,0 +1,215 @@
+"""Receipt-bound compiler staging using a trusted local development checkout.
+Never execute ZIP-supplied Lua, install, release, or approve gameplay.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from quest_manager_addon_backup import plain, relative_name, MAX_FILE
+from quest_manager_approval import verify_receipt, archive_hash
+from quest_manager_backup import publish
+from quest_manager_draft_file import _unique
+from quest_manager_editor import Drafts
+from quest_manager_effective_titles import read_index, MAX_BYTES
+from quest_manager_master import load
+from quest_manager_ordinary import convert, generate
+from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes, json_bytes, baseline_inventory
+from quest_manager_review import ReviewError
+
+DATA=Path("Compat/NQuestieCustomQuestData.lua")
+VALIDATOR=Path("cli/validate-335.lua")
+SUFFIX=".nqcompile.json"
+
+def replace_once(text,old,new):
+    if text.count(old)!=1: raise ReviewError("Staging harness anchor changed.")
+    return text.replace(old,new)
+
+def sha_file(path):
+    before=plain(path)
+    if before.st_size>MAX_FILE: raise ReviewError("Source exceeds file bound.")
+    with path.open("rb") as stream: data=stream.read(MAX_FILE+1)
+    if len(data)!=before.st_size or plain(path).st_mtime_ns!=before.st_mtime_ns:
+        raise ReviewError("Trusted source changed.")
+    return hash_bytes(data)
+
+def git(repo,*args):
+    try:
+        return subprocess.check_output(["git","-C",str(repo),*args],stderr=subprocess.DEVNULL,timeout=20)
+    except (OSError,subprocess.SubprocessError):
+        raise ReviewError("Trusted Git checkout required.") from None
+
+def copy_trusted(repo,root,package,binding):
+    paths=sorted(ROOTS|REQUIRED|{"cli","tools/validation"})
+    if git(repo,"status","--porcelain","--untracked-files=all","--",*paths).strip():
+        raise ReviewError("Trusted runtime and validator checkout must be clean.")
+    revision=git(repo,"rev-parse","HEAD").decode("ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}",revision): raise ReviewError("Invalid checkout revision.")
+    tracked=git(repo,"ls-files","-z","--",*paths).decode("utf-8").split(chr(0))
+    runtime={p for p in tracked if p and (p in REQUIRED or p.split("/")[0] in ROOTS)}
+    with zipfile.ZipFile(package) as z:
+        manifest=json.loads(z.read(MANIFEST).decode("utf-8"),object_pairs_hook=_unique)
+        expected={r["path"][len(PREFIX):]:r for r in manifest["files"] if r["path"].startswith(PREFIX)}
+    if archive_hash(Path(package))!=binding["reviewZipSha256"] or set(expected)!=runtime:
+        raise ReviewError("Review baseline inventory differs from trusted checkout.")
+    validation={p for p in tracked if p and (p.startswith("cli/") or p.startswith("tools/validation/")) and p.endswith(".lua")}
+    if VALIDATOR.as_posix() not in validation: raise ReviewError("Trusted validator missing.")
+    for name in sorted(runtime|validation):
+        relative_name(name);source=repo/name;target=root/name
+        digest=sha_file(source)
+        if name in expected and digest!=expected[name]["sha256"]:
+            raise ReviewError("Review baseline bytes differ from trusted checkout.")
+        target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
+        if sha_file(target)!=digest: raise ReviewError("Trusted source changed during copy.")
+    # The validator files are separate from the runtime inventory.
+    for name in ROOTS|REQUIRED:
+        if not (root/name).exists(): raise ReviewError("Incomplete trusted runtime.")
+    return revision,expected
+
+def projection(path):
+    names,hidden,digest,structure=read_index(path,structure=True,include_absent=True)
+    encoded=[];declared=None;done=False;relations={}
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        line=re.sub(r"\x1b\[[0-9;]*m","",raw).strip()
+        line=re.sub(r"^[0-9T:.+-]+Z\s+","",line)
+        m=re.fullmatch(r"NQ_STAGE3_LEVEL_INDEX count=([0-9]+) bytes_per_record=3",line)
+        if m:
+            if declared is not None or int(m[1])!=len(names): raise ReviewError("Invalid level projection.")
+            declared=int(m[1])
+        m=re.fullmatch(r"NQ_STAGE3_LEVELS ([0-9]+) ([0-9a-f]+)",line)
+        if m:
+            if declared is None or done or int(m[1])!=len(encoded)+1 or len(m[2])%6: raise ReviewError("Invalid level chunk.")
+            encoded.extend(m[2][i:i+6] for i in range(0,len(m[2]),6))
+        m=re.fullmatch(r"NQ_STAGE3_LEVEL_END count=([0-9]+)",line)
+        if m:
+            if done or declared!=int(m[1]) or len(encoded)!=declared: raise ReviewError("Incomplete levels.")
+            done=True
+        m=re.fullmatch(r"NQ_MANAGER_STAGE_REL (npc|gameobject) ([0-9]+) (questStarts|questEnds) ([-0-9,]+)",line)
+        if m:
+            key=(m[1],int(m[2]),m[3]);ids=[] if m[4]=="-" else list(map(int,m[4].split(",")))
+            if key in relations or len(ids)!=len(set(ids)) or any(not 1<=q<=16777215 for q in ids): raise ReviewError("Invalid reverse links.")
+            relations[key]=ids
+    if not done: raise ReviewError("Complete level evidence required.")
+    return names,hidden,structure,dict(zip(sorted(names),encoded)),relations,digest
+
+def relation_plan(rows):
+    result={}
+    for q,data in rows.items():
+        for label,field in (("startedBy","questStarts"),("finishedBy","questEnds")):
+            for kind,suffix in (("npc","Npcs"),("gameobject","GameObjects")):
+                for eid in data.get(label+suffix,[]): result.setdefault((kind,eid,field),set()).add(q)
+    return result
+
+def diagnostic(plan):
+    lines=[]
+    for kind,eid,field in sorted(plan):
+        fn="QueryNPCSingle" if kind=="npc" else "QueryObjectSingle"
+        lines.append(f"        do local query=QuestieDB.{fn}; assert(query({eid},'name'), 'missing compiled source'); local list=query({eid},'{field}') or {{}}; print('NQ_MANAGER_STAGE_REL {kind} {eid} {field} '..(#list==0 and '-' or table.concat(list,','))) end")
+    return chr(10).join(lines)
+
+def run_compile(root,log):
+    env={k:v for k,v in os.environ.items() if not k.startswith(("NQ_","LUA_INIT"))}
+    env.update(NQ_VALIDATE_EXPECT_LEVEL_COUNT="58",NQ_STAGE3_PUBLIC_INDEX="1")
+    try:
+        with log.open("wb") as stream:
+            result=subprocess.run(["lua","cli/validate-335.lua"],cwd=root,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=180)
+        if result.returncode or log.stat().st_size>MAX_BYTES:
+            raise ReviewError("Isolated compiler refused the selected batch. No active package created.")
+        return projection(log)
+    except (OSError,subprocess.SubprocessError):
+        raise ReviewError("Trusted Lua 5.1/bit32 compiler unavailable or timed out.") from None
+
+def compare(base,staged,rows,plan):
+    names,hidden,structure,levels,relations,_=base
+    nn,nh,ns,nl,nr,_=staged
+    if set(nn)!=set(names)|set(rows) or nh!=hidden or any(nn[q]!=names[q] or ns[q]!=structure[q] or nl[q]!=levels[q] for q in names):
+        raise ReviewError("Existing compiled records, levels or blacklist changed.")
+    if set(relations)!=set(plan) or set(nr)!=set(plan): raise ReviewError("Incomplete reverse link evidence.")
+    for key,add in plan.items():
+        old,new=relations[key],nr[key]
+        if set(old)&add or new[:len(old)]!=old or set(new[len(old):])!=add or len(new)!=len(old)+len(add):
+            raise ReviewError("Existing reverse relationships changed or additions missing.")
+    for q,data in rows.items():
+        expected=f"{data['requiredLevel']:02x}{data['questLevel']%65536:04x}"
+        if nn[q]!=data["name"] or nl[q]!=expected: raise ReviewError("Compiled title or levels differ.")
+        fields=ns[q]
+        def ids(key): return ",".join(map(str,data.get(key,[]))) or "-"
+        wanted=[ids("startedByNpcs")+"/"+ids("startedByGameObjects")+"/-",
+                ids("finishedByNpcs")+"/"+ids("finishedByGameObjects")+"/-",
+                ids("killNpcs"),ids("objectObjectives"),ids("itemObjectives")]
+        if list(fields[:5])!=wanted or fields[5:8]!=("-","-","-"): raise ReviewError("Compiled objective or relationship mismatch.")
+        if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
+            raise ReviewError("Compiled ordinary restrictions differ.")
+
+def compile_review(receipt,master,package,evidence,*,repo=None):
+    repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
+    binding=verify_receipt(receipt,master,package,evidence)
+    doc,raw=load(master)
+    if hash_bytes(raw)!=binding["masterFileSha256"]: raise ReviewError("Master changed.")
+    by_id={r["id"]:r["sourceReview"] for r in doc["records"]}
+    selected=[by_id[r["id"]] for r in binding["records"]]
+    lua,report=generate(selected,Drafts(),evidence)
+    if hash_bytes(lua.encode("ascii"))!=binding["candidateSha256"] or report["evidenceSha256"]!=binding["evidenceSha256"]:
+        raise ReviewError("Candidate changed after confirmation.")
+    original=projection(evidence)
+    if original[-1]!=binding["evidenceSha256"]: raise ReviewError("Selected evidence changed.")
+    rows={r["id"]:convert(r)[0] for r in selected};plan=relation_plan(rows)
+    with tempfile.TemporaryDirectory(prefix="nq-receipt-compile-") as directory:
+        root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding)
+        original_data=(root/DATA).read_bytes()
+        validator=(root/VALIDATOR).read_text(encoding="utf-8")
+        anchor="        check(Q(1203, \"questLevel\") == 35 and Q(1203, \"requiredLevel\") == 30, \"compiled 1203 levels 30/35\")"
+        script=replace_once(validator,anchor,diagnostic(plan)+chr(10)+anchor)
+        (root/VALIDATOR).write_text(script,encoding="utf-8")
+        base=run_compile(root,root/"baseline.log")
+        if base[:4]!=original[:4]: raise ReviewError("Fresh compiled baseline differs from review evidence.")
+        rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
+        for kind,eid in sorted({(k,n) for k,n,_ in plan}):
+            db="npcData" if kind=="npc" else "objectData"
+            keys={"questStarts":10,"questEnds":11} if kind=="npc" else {"questStarts":2,"questEnds":3}
+            fields=",".join(f"[{keys[f]}]=true" for k,n,f in sorted(plan) if (k,n)==(kind,eid))
+            rules.append(f"assert(ALLOWED.{db}[{eid}]==nil, 'protected source overlap'); ALLOWED.{db}[{eid}]={{{fields}}}")
+        marker="local failures, passes = {}, 0"
+        script=replace_once(script,marker,chr(10).join(rules)+chr(10)+marker)
+        checks=chr(10).join(f"    assert(QuestieDB.questData[{q}]==nil, 'inherited collision')" for q in rows)
+        script=replace_once(script,"    local t0 = os.clock()",checks+chr(10)+"    local t0 = os.clock()")
+        addition=chr(10).join(["","-- ISOLATED staging only; do not install.","do","local candidates=(function()",lua,"end)()",
+            "local custom=assert(NQuestieCustomQuestData)",
+            "assert(type(custom.revision)=='number' and type(custom.quests)=='table')",
+            "for id in pairs(candidates) do assert(custom.quests[id]==nil,'custom collision') end",
+            "for id,row in pairs(candidates) do custom.quests[id]=row end","custom.revision=custom.revision+1","end",""])
+        staged_bytes=original_data+addition.encode("ascii")
+        (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
+        staged=run_compile(root,root/"staged.log")
+        compare(base,staged,rows,plan)
+        for name,entry in expected.items():
+            wanted=hash_bytes(staged_bytes) if name==DATA.as_posix() else entry["sha256"]
+            if sha_file(root/name)!=wanted or sha_file(repo/name)!=entry["sha256"]: raise ReviewError("Unexpected runtime file change.")
+        if verify_receipt(receipt,master,package,evidence)!=binding: raise ReviewError("Bound inputs changed.")
+        return {"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
+                "compilerValidation":"passed-isolated","baselineCompiledSha256":base[-1],"stagedCompiledSha256":staged[-1],
+                "stagedCustomDataSha256":hash_bytes(staged_bytes),"existingRecords":len(base[0]),
+                "addedRecords":sorted(rows),"protectedHiddenIds":len(base[1]),
+                "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
+                "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
+                               "Overlapping established correction sources refused; no active addon retained."]}
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    for name in ("receipt","master","package","evidence","output"): parser.add_argument(name)
+    args=parser.parse_args();target=Path(args.output)
+    try:
+        if target.exists() or not target.name.lower().endswith(SUFFIX) or any(p.casefold() in ("addons","wtf") for p in target.resolve().parts):
+            raise ReviewError("Choose a new offline .nqcompile.json report.")
+        report=compile_review(args.receipt,args.master,args.package,args.evidence)
+        publish(target,json_bytes(report))
+        print("Isolated compiler report saved; no installation approval.")
+    except (ReviewError,OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as exc:
+        parser.exit(1,str(exc) if isinstance(exc,ReviewError) else "Isolated compilation refused.")
+
+if __name__=="__main__": main()

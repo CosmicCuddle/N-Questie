@@ -1,17 +1,13 @@
-"""CI-only full staged compile: invented quests, trusted repository baseline.
-Never run private or arbitrary supplied Lua. Never publish a staged addon.
-"""
-import hashlib
-import os
-from pathlib import Path
-import shutil
-import subprocess
-import sys
+"""Synthetic receipt-to-full-compiler integration; no private data."""
 import tempfile
-from quest_manager_package import ROOTS, REQUIRED
-from quest_manager_effective_titles import read_index
-from quest_manager_ordinary import generate
+import shutil
+import sys
+from pathlib import Path
+from quest_manager_package import ROOTS, REQUIRED, build
 from quest_manager_editor import Drafts
+from quest_manager_master import save as save_master
+from quest_manager_approval import inspect, save as save_approval
+from quest_manager_stage import compile_review
 from test_quest_manager_ordinary import fixture
 
 IDS=(920301,920302,920303)
@@ -44,73 +40,20 @@ def fixtures():
             dep("gameobject",1721);dep("gameobject",1722)
     return rows
 
-def replace_once(text,old,new):
-    assert text.count(old)==1, "Staging harness anchor changed"
-    return text.replace(old,new)
 
 def main(log):
-    log=Path(log).resolve()
-    names,hidden,_,structure=read_index(log,structure=True)
-    all_hidden=read_index(log,include_absent=True)[1]
-    absent=all_hidden-hidden
-    assert not (set(IDS)&(set(names)|hidden|absent))
-    rows=fixtures()
-    lua,report=generate(rows,Drafts(),log)
-    assert not report["generationApproved"]
-    repo=Path.cwd()
-    data=Path("Compat/NQuestieCustomQuestData.lua")
-    validator=Path("cli/validate-335.lua")
-    original_data=(repo/data).read_bytes()
-    original_validator=(repo/validator).read_bytes()
-    with tempfile.TemporaryDirectory(prefix="nq-stage-compile-") as directory:
-        root=Path(directory)
-        for name in REQUIRED: shutil.copy2(repo/name,root/name)
-        for name in ROOTS|{"cli","tools"}: shutil.copytree(repo/name,root/name)
-        # Only this disposable copy loads the generated data. Do not replace
-        # existing custom rows; check every collision before appending any.
-        addition=chr(10).join(["","-- CI-only synthetic additions; never distribute.",
-            "do","    local candidates = (function()",lua,"    end)()",
-            "    local custom = assert(NQuestieCustomQuestData)",
-            "    assert(type(custom.revision)=='number' and type(custom.quests)=='table')",
-            "    for id in pairs(candidates) do assert(custom.quests[id]==nil, 'custom collision') end",
-            "    for id,row in pairs(candidates) do custom.quests[id]=row end",
-            "    custom.revision = custom.revision + 1","end",""])
-        (root/data).write_bytes(original_data+addition.encode("ascii"))
-        # Narrow, explicit synthetic-only allow-list in the copied validator.
-        # Original M0 harness and normal CI expectations remain unchanged.
-        script=original_validator.decode("utf-8")
-        marker="local failures, passes = {}, 0"
-        rules=chr(10).join([f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in IDS]+
-                           [f"assert(ALLOWED.npcData[{n}]==nil); ALLOWED.npcData[{n}]={{[10]=true,[11]=true}}" for n in STARTERS])
-        script=replace_once(script,marker,rules+chr(10)+marker)
-        # Validate absence at the inherited stage, not just selected M0 log.
-        anchor="    local t0 = os.clock()"
-        checks=chr(10).join([f"    assert(QuestieDB.questData[{q}]==nil, 'fixture inherited collision')" for q in IDS])
-        script=replace_once(script,anchor,checks+chr(10)+anchor)
-        # Independent reverse relation check after real binary compilation.
-        anchor="        check(Q(1203, \"questLevel\") == 35 and Q(1203, \"requiredLevel\") == 30, \"compiled 1203 levels 30/35\")"
-        checks=chr(10).join([f"        for _,field in ipairs({{'questStarts','questEnds'}}) do local found=false; for _,id in ipairs(QuestieDB.QueryNPCSingle({n},field) or {{}}) do if id=={q} then found=true end end; check(found, 'staged reverse relation {q} '..field) end" for q,n in zip(IDS,STARTERS)])
-        script=replace_once(script,anchor,checks+chr(10)+anchor)
-        (root/validator).write_text(script,encoding="utf-8")
-        out=root/"compiled.log"
-        env={k:v for k,v in os.environ.items() if not k.startswith("NQ_")}
-        env.update(NQ_VALIDATE_EXPECT_LEVEL_COUNT="58",NQ_STAGE3_PUBLIC_INDEX="1")
-        with out.open("wb") as stream:
-            result=subprocess.run(["lua","cli/validate-335.lua"],cwd=root,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=180)
-        if result.returncode:
-            print(out.read_text(encoding="utf-8",errors="replace")[-12000:])
-            raise AssertionError("Full staged compilation failed")
-        new_names,new_hidden,_,new_structure=read_index(out,structure=True)
-        assert set(new_names)==set(names)|set(IDS)
-        assert new_hidden==hidden and read_index(out,include_absent=True)[1]==all_hidden
-        assert all(new_names[q]==name and new_structure[q]==structure[q] for q,name in names.items())
-        assert new_structure[IDS[0]][2]=="6,257"
-        assert new_structure[IDS[1]][4]=="182"
-        assert new_structure[IDS[2]][3]=="1721,1722"
-        for q,n in zip(IDS,STARTERS):
-            assert new_structure[q][0]==f"{n}/-/-" and new_structure[q][1]==f"{n}/-/-"
-        assert (repo/data).read_bytes()==original_data and (repo/validator).read_bytes()==original_validator
-        print(f"NQ_MANAGER_FULL_STAGED_COMPILE_PASS existing={len(names)} added=3 hidden={len(hidden)} hiddenAbsent={len(absent)}")
+    log=Path(log).resolve();repo=Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="nq-receipt-fixture-") as directory:
+        root=Path(directory);base=root/"Questie-335";base.mkdir()
+        for name in REQUIRED: shutil.copy2(repo/name,base/name)
+        for name in ROOTS: shutil.copytree(repo/name,base/name)
+        rows=fixtures();master=root/"test.nqmaster.json";package=root/"test.nqreview.zip";receipt=root/"test.nqapproval.json"
+        save_master(master,rows,Drafts());build(base,package,rows,Drafts(),log)
+        binding=inspect(master,package,log);save_approval(receipt,master,package,log,confirmed_binding=binding)
+        report=compile_review(receipt,master,package,log,repo=repo)
+        assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
+        assert report["addedRecords"]==list(IDS) and report["existingRecords"]==9164 and report["protectedHiddenIds"]==1433
+        print(f"NQ_MANAGER_FULL_STAGED_COMPILE_PASS existing={report['existingRecords']} added=3 hidden=1399 hiddenAbsent=34")
+        print("NQ_MANAGER_RECEIPT_BOUND_COMPILER_PASS")
 
-if __name__=="__main__":
-    main(sys.argv[1])
+if __name__=="__main__": main(sys.argv[1])
