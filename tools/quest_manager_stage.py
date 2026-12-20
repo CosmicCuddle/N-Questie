@@ -201,7 +201,8 @@ def compare(base,staged,rows,plan,title_changes=None):
                 ids("finishedByNpcs")+"/"+ids("finishedByGameObjects")+"/-",
                 ids("killNpcs"),ids("objectObjectives"),ids("itemObjectives")]
         if list(fields[:5])!=wanted or fields[5:8]!=("-","-","-"): raise ReviewError("Compiled objective or relationship mismatch.")
-        if fields[13:16]!=(ids("preQuestSingle"),"-","-"):
+        # The real compiler encodes an absent parentQuest scalar as 0.
+        if fields[13:16]!=(ids("preQuestSingle"),"-","0"):
             raise ReviewError("Compiled prerequisite relationship mismatch.")
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
