@@ -835,7 +835,7 @@ class App:
         count=len(report["addedRecords"])
         ttk.Label(dialog,text=f"{len(outcomes)} requested quests • {count} supported additions",
                   font=("Segoe UI",14,"bold")).pack(anchor="w",padx=12,pady=(12,4))
-        ttk.Label(dialog,text="Review additions or database title corrections. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
+        ttk.Label(dialog,text="Review supported additions and database title corrections together. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
         tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
         for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
@@ -868,9 +868,9 @@ class App:
             dialog.destroy()
             if workspace is not None:workspace.cleanup()
             self.status.set("Review closed. No update generated.")
-        def proceed():
+        def proceed(include_titles=False):
             dialog.destroy()
-            self.confirm_marker_selection(value)
+            self.confirm_marker_selection(value,title_review=report.get("guidedTitleReview") if include_titles else None)
         dialog.protocol("WM_DELETE_WINDOW",cancel)
         actions=ttk.Frame(dialog);actions.pack(fill="x",padx=12,pady=10)
         ttk.Button(actions,text=f"Continue with {count} new quests",command=proceed,state="normal" if count else "disabled").pack(side="left")
@@ -894,9 +894,11 @@ class App:
                 self.launch(work,folder_recovery=True)
                 self.status.set("Compiling explicitly reviewed database title changes with rollback reference.")
             ttk.Button(actions,text=f"Build {len(corrections)} title changes only",command=build_titles).pack(side="left",padx=8)
+            if count:
+                ttk.Button(actions,text="Continue with combined update",command=lambda:proceed(True)).pack(side="left",padx=8)
         ttk.Button(actions,text="Cancel" if count or title_review else "Close",command=cancel).pack(side="right")
 
-    def confirm_marker_selection(self,value):
+    def confirm_marker_selection(self,value,title_review=None):
         paths,checkout,git_path,lua_path,target,report=value[:6]
         workspace=value[6] if len(value)>6 else None
         # The compiler will independently recheck the exact receipt and every
@@ -915,6 +917,8 @@ class App:
         dialog.geometry("880x650");dialog.minsize(650,480)
         dialog.transient(self.root);dialog.grab_set()
         ttk.Label(dialog,text="Choose optional static marker additions. Nothing is selected automatically. Existing coordinates are retained. Native gameplay and installation are not approved.",wraplength=720).pack(padx=12,pady=8)
+        if title_review:
+            ttk.Label(dialog,text=f"Combined update includes {len(title_review['binding']['proposal']['records'])} database title changes. Review the exact titles at final confirmation.",wraplength=720).pack(padx=12,pady=4)
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=8)
         tree=ttk.Treeview(body,columns=("kind","id","points"),show="headings",selectmode="extended",height=8)
         for col,label,width in (("kind","Source type",150),("id","Entry ID",100),("points","New points",100)):
@@ -947,14 +951,20 @@ class App:
             selected=[{"kind":keys[int(i)][0],"id":keys[int(i)][1],"proposal":candidates[keys[int(i)]]} for i in tree.selection()]
             if len(selected)>100:
                 messagebox.showerror("Selection limit","Choose at most 100 marker entities.",parent=dialog);return
-            if not messagebox.askyesno("Confirm private test package",f"Compile {len(report['addedRecords'])} quests and {len(selected)} explicitly selected marker entities in a disposable checkout? No installation or release approval.",parent=dialog): return
+            summary=f"Compile {len(report['addedRecords'])} quests and {len(selected)} explicitly selected marker entities in a disposable checkout?"
+            if title_review:
+                summary+=chr(10)*2+"Include these database title changes:"+chr(10)+chr(10).join(
+                    f"{r['id']}: {r['operation']['expected']} → {r['operation']['replacement']}" for r in title_review["binding"]["proposal"]["records"])
+            if not messagebox.askyesno("Confirm private test package",summary+chr(10)*2+"No installation or release approval.",parent=dialog): return
             dialog.destroy()
             def work():
                 try:
+                    extra={"title_review":title_review} if title_review else {}
                     result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,
-                        bundle_target=target,marker_selection=selected or None)
+                        bundle_target=target,marker_selection=selected or None,**extra)
                     checked=test_bundle.verify(target)
-                    return f"Private test bundle verified: {len(result['addedRecords'])} quests, {len(selected)} marker entities, {len(checked['changedFiles'])} changed files. Native testing pending."
+                    titles=len(result.get("titleStaging",{}).get("changedIds",[]))
+                    return f"Private test bundle verified: {len(result['addedRecords'])} new quests, {titles} title corrections, {len(selected)} marker entities, {len(checked['changedFiles'])} changed files. Native testing pending."
                 finally:
                     if workspace is not None: workspace.cleanup()
             self.launch(work,folder_recovery=True)
