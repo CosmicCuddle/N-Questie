@@ -23,6 +23,7 @@ from quest_manager_master import load
 from quest_manager_ordinary import convert, generate
 from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes, json_bytes, baseline_inventory
 from quest_manager_review import ReviewError
+import quest_manager_test_bundle as test_bundle
 
 DATA=Path("Compat/NQuestieCustomQuestData.lua")
 VALIDATOR=Path("cli/validate-335.lua")
@@ -192,7 +193,8 @@ def compare(base,staged,rows,plan):
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
-def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None):
+def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None):
+    if bundle_target is not None: bundle_target=test_bundle.target_path(bundle_target)
     repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
     if any(p.casefold() in ("addons","wtf") for p in repo.parts): raise ReviewError("Choose a separate trusted development checkout.")
     git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe)
@@ -240,13 +242,16 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             wanted=hash_bytes(staged_bytes) if name==DATA.as_posix() else entry["sha256"]
             if sha_file(root/name)!=wanted or sha_file(repo/name)!=entry["sha256"]: raise ReviewError("Unexpected runtime file change.")
         if verify_receipt(receipt,master,package,evidence)!=binding: raise ReviewError("Bound inputs changed.")
-        return {"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
+        result={"format":"naxx-quest-compile-report-v1","binding":binding,"trustedCheckout":revision,
                 "compilerValidation":"passed-isolated","baselineCompiledSha256":base[-1],"stagedCompiledSha256":staged[-1],
-                "stagedCustomDataSha256":hash_bytes(staged_bytes),"existingRecords":len(base[0]),
+                "stagedCustomDataSha256":hash_bytes(staged_bytes),"baselineRuntimeSha256":hash_bytes(json_bytes({name:entry["sha256"] for name,entry in expected.items()})),"existingRecords":len(base[0]),
                 "addedRecords":sorted(rows),"protectedHiddenIds":len(base[1]),
                 "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
                 "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
-                               "Overlapping established correction sources refused; no active addon retained."]}
+                               "Overlapping established correction sources refused; native installation not approved."]}
+        if bundle_target is not None:
+            test_bundle.build(bundle_target,root,repo,expected,result)
+        return result
 
 def save_report(target,receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None):
     target=Path(target)
@@ -259,11 +264,15 @@ def save_report(target,receipt,master,package,evidence,*,repo=None,git_exe=None,
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("receipt","master","package","evidence","output"): parser.add_argument(name)
-    parser.add_argument("--checkout");parser.add_argument("--git-exe");parser.add_argument("--lua-exe")
+    parser.add_argument("--checkout");parser.add_argument("--git-exe");parser.add_argument("--lua-exe");parser.add_argument("--test-bundle",action="store_true")
     args=parser.parse_args()
     try:
-        save_report(args.output,args.receipt,args.master,args.package,args.evidence,repo=args.checkout,git_exe=args.git_exe,lua_exe=args.lua_exe)
-        print("Isolated compiler report saved; no installation approval.")
+        if args.test_bundle:
+            compile_review(args.receipt,args.master,args.package,args.evidence,repo=args.checkout,git_exe=args.git_exe,lua_exe=args.lua_exe,bundle_target=args.output)
+            print("Private compiler-validated test bundle saved; no installation approval.")
+        else:
+            save_report(args.output,args.receipt,args.master,args.package,args.evidence,repo=args.checkout,git_exe=args.git_exe,lua_exe=args.lua_exe)
+            print("Isolated compiler report saved; no installation approval.")
     except (ReviewError,OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as exc:
         parser.exit(1,str(exc) if isinstance(exc,ReviewError) else "Isolated compilation refused.")
 

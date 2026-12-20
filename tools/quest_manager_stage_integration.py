@@ -8,6 +8,8 @@ from quest_manager_editor import Drafts
 from quest_manager_master import save as save_master
 from quest_manager_approval import inspect, save as save_approval
 from quest_manager_stage import compile_review
+from quest_manager_test_bundle import verify, STAGED, ROLLBACK, DATA
+import zipfile
 from test_quest_manager_ordinary import fixture
 
 IDS=(920301,920302,920303)
@@ -50,7 +52,18 @@ def main(log):
         rows=fixtures();master=root/"test.nqmaster.json";package=root/"test.nqreview.zip";receipt=root/"test.nqapproval.json"
         save_master(master,rows,Drafts());build(base,package,rows,Drafts(),log)
         binding=inspect(master,package,log);save_approval(receipt,master,package,log,confirmed_binding=binding)
-        report=compile_review(receipt,master,package,log,repo=repo)
+        bundle=root/"fixture.nqtest.zip"
+        report=compile_review(receipt,master,package,log,repo=repo,bundle_target=bundle)
+        verified=verify(bundle)
+        assert verified["runtimeFiles"]==574 and verified["changedFiles"]==[DATA] and not verified["installationApproved"]
+        with zipfile.ZipFile(bundle) as z:
+            for path in base.rglob("*"):
+                if path.is_file():
+                    name=path.relative_to(base).as_posix()
+                    assert z.read(ROLLBACK+name)==path.read_bytes()
+                    if name!=DATA: assert z.read(STAGED+name)==path.read_bytes()
+            assert z.read(STAGED+DATA).startswith(z.read(ROLLBACK+DATA))
+        print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
         assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
         assert report["addedRecords"]==list(IDS) and report["existingRecords"]==9164 and report["protectedHiddenIds"]==1433
         print(f"NQ_MANAGER_FULL_STAGED_COMPILE_PASS existing={report['existingRecords']} added=3 hidden=1399 hiddenAbsent=34")
