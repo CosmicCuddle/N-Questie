@@ -78,6 +78,12 @@ jobs:
       - name: Busted (M1 + M2 specs)
         run: busted -p ".test.lua" tools/validation
 
+      - name: Current fresh-baseline M2 round trip and safe export (additional evidence)
+        if: always() && github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects'
+        env:
+          LUA: lua5.1
+        run: bash tests/test_nquestie_m2_current_baseline.sh
+
       # Diagnostic only: the historical M2 acceptance assertions remain
       # unchanged. Compare the exact pre-feature parent without masking Busted.
       - name: Diagnose historical M2 failures against unchanged feature parent
