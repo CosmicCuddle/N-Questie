@@ -39,6 +39,32 @@ def runtime_name(name):
 
 def staged_hashes(report):
     """Accept exactly the existing quest-only or reviewed quest+marker scope."""
+    if isinstance(report,dict) and report.get("format")=="naxx-quest-title-compile-v1":
+        binding=report.get("binding")
+        if (report.get("compilerValidation")!="passed-isolated" or report.get("generationApproved") is not False or
+                report.get("installationApproved") is not False or report.get("nativeValidation")!="pending" or
+                not isinstance(binding,dict) or binding.get("scope")!="isolated-title-compiler-only" or
+                binding.get("installationApproved") is not False or binding.get("generationApproved") is not False):
+            raise ReviewError("Invalid isolated title compiler report.")
+        proposal=binding.get("proposal",{})
+        ids=report.get("changedIds")
+        records=proposal.get("records")
+        if (proposal.get("mode") not in ("title","source-title") or not isinstance(ids,list) or not 1<=len(ids)<=100 or
+                any(type(q) is not int or not 1<=q<=16777215 for q in ids) or sorted(set(ids))!=ids or
+                not isinstance(records,list) or len(records)!=len(ids)):
+            raise ReviewError("Invalid reviewed title scope.")
+        from quest_manager_ordinary import PROTECTED
+        from quest_manager_review import EXCLUDED
+        from quest_manager_generate import lua_title
+        for q,record in zip(ids,records):
+            op=record.get("operation",{})
+            if record.get("id")!=q or q in PROTECTED or q in EXCLUDED or set(op)!={"field","expected","replacement"} or op["field"]!="name" or op["expected"]==op["replacement"]:
+                raise ReviewError("Invalid title correction identity.")
+            lua_title(op["expected"]);lua_title(op["replacement"])
+        digest=report.get("stagedCorrectionSha256")
+        if not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):
+            raise ReviewError("Invalid staged title correction hash.")
+        return {CORRECTION:digest}
     if not isinstance(report,dict) or report.get("format")!="naxx-quest-compile-report-v1" or report.get("compilerValidation")!="passed-isolated" or report.get("generationApproved") is not False or report.get("installationApproved") is not False or report.get("nativeValidation")!="pending":
         raise ReviewError("Missing matching isolated compiler report.")
     hashes={DATA:report.get("stagedCustomDataSha256")}
