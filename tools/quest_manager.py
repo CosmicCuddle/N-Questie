@@ -821,17 +821,64 @@ class App:
         workspace=value[6] if len(value)>6 else None
         outcomes=report.get("guidedOutcomes")
         if outcomes is not None:
-            lines=[f"{entry['id']} — {entry['title']} — {entry['status']}: {entry['reason']}" for entry in outcomes]
-            if not report["addedRecords"]:
-                messagebox.showinfo("No automatic update available",chr(10).join(lines),parent=self.root)
-                if workspace is not None: workspace.cleanup()
-                self.status.set("No eligible new quests. Existing and protected data unchanged.")
-                return
-            if not messagebox.askyesno("Review quest selection",chr(10).join(lines)+chr(10)*2+
-                "Continue with the new quests only? All other listed quests remain unchanged.",parent=self.root):
-                if workspace is not None: workspace.cleanup()
-                self.status.set("Update cancelled. No files changed.")
-                return
+            self.show_guided_results(value)
+            return
+        self.confirm_marker_selection(value)
+
+    def show_guided_results(self,value):
+        report=value[5];workspace=value[6]
+        outcomes=report["guidedOutcomes"]
+        dialog=tk.Toplevel(self.root)
+        dialog.title("Imported quest results")
+        dialog.geometry("900x620");dialog.minsize(680,460)
+        dialog.transient(self.root);dialog.grab_set()
+        count=len(report["addedRecords"])
+        ttk.Label(dialog,text=f"{len(outcomes)} requested quests • {count} supported additions",
+                  font=("Segoe UI",14,"bold")).pack(anchor="w",padx=12,pady=(12,4))
+        ttk.Label(dialog,text="Existing quest differences are observations, not automatic corrections. All other quests remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
+        body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
+        tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
+        for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
+            tree.heading(key,text=label);tree.column(key,width=width)
+        scroll=ttk.Scrollbar(body,command=tree.yview);tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
+        for i,entry in enumerate(outcomes):
+            tree.insert("","end",iid=str(i),values=(entry["id"],entry["title"],entry["status"]))
+        detail=ttk.Frame(dialog);detail.pack(fill="both",expand=True,padx=12,pady=4)
+        text=tk.Text(detail,wrap="word",height=10,font=("Segoe UI",11),bg="#101923",fg="#f2f5f8")
+        bar=ttk.Scrollbar(detail,command=text.yview);text.configure(yscrollcommand=bar.set)
+        bar.pack(side="right",fill="y");text.pack(fill="both",expand=True)
+        def show(_event=None):
+            selection=tree.selection()
+            if not selection:return
+            entry=outcomes[int(selection[0])]
+            lines=[entry["reason"]]
+            comparison=entry.get("comparison")
+            if comparison:
+                lines.extend(["",comparison["scope"]])
+                for field in comparison["differences"]:
+                    lines.extend(["",field["field"],f"  Questie: {field['questie']}",f"  World:   {field['world']}"])
+                if not comparison["differences"]:lines.append("No differences observed in the compared fields.")
+                if comparison["unavailable"]:lines.extend(["","Unavailable: "+", ".join(comparison["unavailable"])])
+                lines.extend(["",comparison["notCompared"]])
+            text.configure(state="normal");text.delete("1.0","end");text.insert("1.0",chr(10).join(lines));text.configure(state="disabled")
+        tree.bind("<<TreeviewSelect>>",show)
+        if outcomes:tree.selection_set("0");show()
+        def cancel():
+            dialog.destroy()
+            if workspace is not None:workspace.cleanup()
+            self.status.set("Review closed. No update generated.")
+        def proceed():
+            dialog.destroy()
+            self.confirm_marker_selection(value)
+        dialog.protocol("WM_DELETE_WINDOW",cancel)
+        actions=ttk.Frame(dialog);actions.pack(fill="x",padx=12,pady=10)
+        ttk.Button(actions,text=f"Continue with {count} new quests",command=proceed,state="normal" if count else "disabled").pack(side="left")
+        ttk.Button(actions,text="Close" if not count else "Cancel",command=cancel).pack(side="right")
+
+    def confirm_marker_selection(self,value):
+        paths,checkout,git_path,lua_path,target,report=value[:6]
+        workspace=value[6] if len(value)>6 else None
         # The compiler will independently recheck the exact receipt and every
         # selected proposal. This UI never grants native or install approval.
         candidates={}; conflicts=set(); blocked=set()
