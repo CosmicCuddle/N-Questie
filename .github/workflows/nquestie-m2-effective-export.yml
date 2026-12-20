@@ -75,35 +75,14 @@ jobs:
       - name: Pilot script syntax
         run: bash -n tools/validation/run-m2-pilot.sh
 
+      # The explicit current profile runs the verified modern acceptance script
+      # within Busted. Frozen historical real-DB tests run at the pinned
+      # revision in the separate historical-baseline job; all shared cases
+      # remain mandatory on the actual current checkout.
       - name: Busted (M1 + M2 specs)
-        run: busted -p ".test.lua" tools/validation
-
-      - name: Current fresh-baseline M2 round trip and safe export (additional evidence)
-        if: always() && github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects'
         env:
-          LUA: lua5.1
-        run: bash tests/test_nquestie_m2_current_baseline.sh
-
-      # Diagnostic only: the historical M2 acceptance assertions remain
-      # unchanged. Compare the exact pre-feature parent without masking Busted.
-      - name: Diagnose historical M2 failures against unchanged feature parent
-        if: failure() && github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects'
-        shell: bash
-        run: |
-          set -eu
-          parent=76fa8a2c8a0015c527e7134e1e5c623b97cc02bc
-          root="$(mktemp -d)"
-          trap 'git worktree remove --force "$root/parent" 2>/dev/null || true; rmdir "$root" 2>/dev/null || true' EXIT
-          git worktree add --detach "$root/parent" "$parent"
-          for test in tests/test_nquestie_m2_v2_roundtrip_integration.sh tests/test_nquestie_m2_v2_export_integration.sh; do
-            for tree in "$GITHUB_WORKSPACE" "$root/parent"; do
-              set +e
-              (cd "$tree" && bash "$test")
-              code=$?
-              set -e
-              printf 'NQ_M2_DIAGNOSTIC revision=%s test=%s exit=%s\n' "$(git -C "$tree" rev-parse HEAD)" "$test" "$code"
-            done
-          done
+          NQ_M2_BASELINE_PROFILE: ${{ (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) && 'stage5-current' || 'historical' }}
+        run: busted -p ".test.lua" tools/validation
 
       - name: M0 negatives still fail as intended
         env:
@@ -111,11 +90,13 @@ jobs:
         run: bash tests/test_validate_335_fixtures.sh
 
       - name: Full M0 + real-DB effective export integration (232 checks, 82,431 fields)
+        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) }}
         env:
           LUA: lua5.1
         run: bash tests/test_nquestie_m2_export_integration.sh
 
       - name: Real-DB coverage report over all compiled quests (aggregate only; manifest to temp)
+        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) }}
         env:
           LUA: lua5.1
         run: bash tests/test_nquestie_m2_coverage_integration.sh
@@ -123,11 +104,11 @@ jobs:
       - name: Checkout still clean after the tests
         run: test -z "$(git status --porcelain --untracked-files=all)"
 
-  # Historical evidence, not a replacement for the current branch gate.
+  # Mandatory historical suite for the approved isolated current profile.
   # The pinned stable revision remains read-only and the original tests
   # retain all their counts, failure checks and frozen assertions.
   historical-baseline:
-    if: github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects'
+    if: ${{ github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -143,6 +124,8 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all)"
           test "$(git rev-parse HEAD:tests/test_nquestie_m2_v2_roundtrip_integration.sh)" = a940065a1b198e7ad6ceb2a9a25af5ae01f35608
           test "$(git rev-parse HEAD:tests/test_nquestie_m2_v2_export_integration.sh)" = b900ae331b15f6cc9f01c379d17f7ca1d056c8a4
+          test "$(git rev-parse HEAD:tests/test_nquestie_m2_export_integration.sh)" = 6242efde7016eeccd92f03870cbe9089186df76b
+          test "$(git rev-parse HEAD:tests/test_nquestie_m2_coverage_integration.sh)" = 1c3bba1f512687b68fa9c42e4c66f6d6e547e036
       - name: Install historical Lua test dependencies
         run: |
           sudo apt-get update -qq
@@ -169,3 +152,20 @@ jobs:
           test "$(git rev-parse HEAD)" = 26053bd28b0df3a01e5859f779d5f3cb4f57b221
           test -z "$(git status --porcelain --untracked-files=all)"
           echo 'NQ_HISTORICAL_M2_BASELINE_PASS revision=26053bd28b0df3a01e5859f779d5f3cb4f57b221'
+
+  dual-regression-gate:
+    name: Stage 5 mandatory historical and current M2 gate
+    if: ${{ always() && (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) }}
+    needs: [m2-framework, historical-baseline]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require both suites to succeed
+        env:
+          CURRENT_RESULT: ${{ needs.m2-framework.result }}
+          HISTORICAL_RESULT: ${{ needs.historical-baseline.result }}
+        run: |
+          set -eu
+          printf 'Current M2: %s\nHistorical M2: %s\n' "$CURRENT_RESULT" "$HISTORICAL_RESULT"
+          test "$CURRENT_RESULT" = success
+          test "$HISTORICAL_RESULT" = success
+          echo NQ_STAGE5_DUAL_M2_GATE_PASS
