@@ -24,6 +24,7 @@ import quest_manager_approval as approval
 import quest_manager_stage as compiler_stage
 import quest_manager_test_bundle as test_bundle
 import quest_manager_toolchain as toolchain
+import quest_manager_bundled as bundled
 
 
 class App:
@@ -760,6 +761,12 @@ class App:
 
     def start_guided(self):
         if self.busy or not self.records or len(self.drafts): return
+        try:
+            embedded=bundled.locate()
+        except ReviewError as error:
+            self.status.set(str(error));return
+        if embedded is not None:
+            self.start_bundled_guided(embedded);return
         if self.guided_settings is None and profiles.supported():
             try:
                 self.guided_settings=toolchain.load()
@@ -814,6 +821,25 @@ class App:
                 workspace.cleanup();raise
         self.launch(work,folder_recovery=True,marker_preview=True)
         self.status.set("Preparing review, validation and rollback automatically. Private test only.")
+
+    def start_bundled_guided(self,embedded):
+        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=test_bundle.SUFFIX,initialfile="N-Questie-update.nqtest.zip",filetypes=[("Private test bundle","*.nqtest.zip")])
+        if not target:return
+        if not messagebox.askyesno("Prepare test update",f"Analyse {len(self.records)} imported quests using the included compiler and baseline? Existing protected or unsupported quests remain unchanged. No installation or release approval.",parent=self.root):return
+        import copy
+        records=copy.deepcopy(self.records)
+        def work():
+            bundled.recheck(embedded)
+            workspace,paths,report=compiler_stage.prepare_guided(records,repo=embedded["checkout"],
+                lua_exe=embedded["lua"],baseline_sha=embedded["baselineSha256"])
+            try:
+                bundled.recheck(embedded)
+                report["guidedBundled"]=embedded
+                return (paths,embedded["checkout"],None,embedded["lua"],target,report,workspace)
+            except BaseException:
+                workspace.cleanup();raise
+        self.launch(work,folder_recovery=True,marker_preview=True)
+        self.status.set("Preparing update with included compiler. No separate Git or Lua installation required.")
 
     def compile_staging(self,test_output=False):
         if self.busy:
@@ -885,6 +911,8 @@ class App:
         ttk.Label(dialog,text="Review supported additions and database title corrections together. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
         if report.get("guidedSetupWarning"):
             ttk.Label(dialog,text=report["guidedSetupWarning"],wraplength=800).pack(anchor="w",padx=12,pady=4)
+        if report.get("guidedBundled"):
+            ttk.Label(dialog,text="Included compiler and baseline verified. No external compiler setup required.",wraplength=800).pack(anchor="w",padx=12,pady=4)
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
         tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
         for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
@@ -935,8 +963,12 @@ class App:
                 def work():
                     try:
                         if report.get("guidedSetup"):toolchain.validate(report["guidedSetup"],check_revision=True)
+                        extra={}
+                        if report.get("guidedBundled"):
+                            embedded=report["guidedBundled"];bundled.recheck(embedded)
+                            extra["baseline_sha"]=embedded["baselineSha256"]
                         result=correction_stage.compile_titles(*title_review["inputs"],repo=value[1],
-                            git_exe=value[2],lua_exe=value[3],confirmed_binding=binding,bundle_target=value[4])
+                            git_exe=value[2],lua_exe=value[3],confirmed_binding=binding,bundle_target=value[4],**extra)
                         checked=test_bundle.verify(value[4])
                         return f"Private title test package verified: {len(result['changedIds'])} quests, {len(checked['changedFiles'])} changed file. Native testing pending."
                     finally:
@@ -1011,6 +1043,9 @@ class App:
                 try:
                     if report.get("guidedSetup"):toolchain.validate(report["guidedSetup"],check_revision=True)
                     extra={"title_review":title_review} if title_review else {}
+                    if report.get("guidedBundled"):
+                        embedded=report["guidedBundled"];bundled.recheck(embedded)
+                        extra["baseline_sha"]=embedded["baselineSha256"]
                     result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,
                         bundle_target=target,marker_selection=selected or None,**extra)
                     checked=test_bundle.verify(target)
