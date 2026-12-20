@@ -66,8 +66,17 @@ jobs:
           First test the interface, import and draft/backup controls with synthetic data.
           Direct database tests require a separately authorised read-only account,
           verified TLS hostname and trusted CA certificate. Never use admin credentials.
-          Compilation requires a separate trusted N-Questie Git checkout, Git,
-          Lua 5.1 and bit32, and matching local M0 validation evidence.
+          The guided Prepare N-Questie update action generates M0 evidence,
+          review files, validation and rollback internally.
+          It currently requires a separate trusted N-Questie development Git
+          checkout, Git and Lua 5.1 with bit32. These are not included yet.
+          Optionally remember the verified local compiler setup after a
+          successful preparation. Executable bytes and checkout revision are
+          checked again; changed tools require explicit reconfirmation via
+          Advanced tools - Forget / change compiler setup.
+          The protected local profile contains paths and hashes, not database
+          credentials. Tool vendor provenance and supporting libraries still
+          require a trusted installation.
           Do not connect to a production database or install any generated addon
           until the owner separately approves the relevant testing scope.
           Keep private exports, master files and SavedVariables local.
