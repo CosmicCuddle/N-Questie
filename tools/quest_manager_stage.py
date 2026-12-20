@@ -324,7 +324,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         for p in new_npcs:
             expected_sources["npc",p["id"]]={"exists":True,"points":object_provision.expected_points(p),"drops":[]}
         for p in new_items:
-            expected_sources["item",p["id"]]={"exists":True,"points":[],"drops":[("npcDrops",q) for q in p["npcDrops"]]}
+            expected_sources["item",p["id"]]={"exists":True,"points":[],"drops":sorted((key,q) for key in ("npcDrops","objectDrops") for q in p[key])}
         for p in marker_plans:
             expected_sources[p["kind"],p["id"]]["points"]=marker_stage.expected_points(p)
         if staged_sources!=expected_sources: raise ReviewError("Unexpected compiled source or marker change.")
