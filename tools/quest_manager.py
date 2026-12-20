@@ -835,7 +835,7 @@ class App:
         count=len(report["addedRecords"])
         ttk.Label(dialog,text=f"{len(outcomes)} requested quests • {count} supported additions",
                   font=("Segoe UI",14,"bold")).pack(anchor="w",padx=12,pady=(12,4))
-        ttk.Label(dialog,text="Existing quest differences are observations, not automatic corrections. All other quests remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
+        ttk.Label(dialog,text="Review additions or database title corrections. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
         tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
         for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
@@ -874,7 +874,27 @@ class App:
         dialog.protocol("WM_DELETE_WINDOW",cancel)
         actions=ttk.Frame(dialog);actions.pack(fill="x",padx=12,pady=10)
         ttk.Button(actions,text=f"Continue with {count} new quests",command=proceed,state="normal" if count else "disabled").pack(side="left")
-        ttk.Button(actions,text="Close" if not count else "Cancel",command=cancel).pack(side="right")
+        title_review=report.get("guidedTitleReview")
+        if title_review:
+            binding=title_review["binding"]
+            corrections=binding["proposal"]["records"]
+            def build_titles():
+                summary=chr(10).join(f"{r['id']}: {r['operation']['expected']} → {r['operation']['replacement']}" for r in corrections)
+                if not messagebox.askyesno("Confirm database title changes",summary+chr(10)*2+
+                    "Build a title-only private test package? New quest additions are not included. Established corrections are protected; no installation approval.",parent=dialog):return
+                dialog.destroy()
+                def work():
+                    try:
+                        result=correction_stage.compile_titles(*title_review["inputs"],repo=value[1],
+                            git_exe=value[2],lua_exe=value[3],confirmed_binding=binding,bundle_target=value[4])
+                        checked=test_bundle.verify(value[4])
+                        return f"Private title test package verified: {len(result['changedIds'])} quests, {len(checked['changedFiles'])} changed file. Native testing pending."
+                    finally:
+                        if workspace is not None:workspace.cleanup()
+                self.launch(work,folder_recovery=True)
+                self.status.set("Compiling explicitly reviewed database title changes with rollback reference.")
+            ttk.Button(actions,text=f"Build {len(corrections)} title changes only",command=build_titles).pack(side="left",padx=8)
+        ttk.Button(actions,text="Cancel" if count or title_review else "Close",command=cancel).pack(side="right")
 
     def confirm_marker_selection(self,value):
         paths,checkout,git_path,lua_path,target,report=value[:6]
