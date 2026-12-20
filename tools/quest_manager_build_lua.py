@@ -38,23 +38,45 @@ def untar(data,target):
             raise RuntimeError("Unexpected source archive member")
         archive.extractall(target,filter="data")
 
+def zip_entries(archive):
+    entries=archive.infolist()
+    if len(entries)>1000 or sum(x.file_size for x in entries)>16*1024*1024:
+        raise RuntimeError("Oversized bit32 source archive")
+    seen=set()
+    for member in entries:
+        name=member.filename.rstrip("/")
+        parts=name.split("/")
+        if (not name or any(not p or p in (".","..") or p[-1] in (" ",".") for p in parts)
+                or any(c in name for c in (":",chr(92),chr(0)))
+                or name.casefold() in seen
+                or member.flag_bits&1
+                or (member.external_attr>>16)&0o170000 not in (0,0o100000,0o040000)):
+            raise RuntimeError("Unsafe or duplicate source archive member")
+        seen.add(name.casefold())
+    return entries
+
+def unzip_source(archive,target):
+    for member in zip_entries(archive):
+        if member.is_dir():continue
+        dest=target/Path(member.filename)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        with dest.open("xb") as out:out.write(archive.read(member))
+
 def unpack_rock(data,target):
+    # The pinned bit32 5.3.5-1 rockspec names v0.9.zip and
+    # lua-compat-5.3-0.9. A source rock is itself a ZIP wrapper.
     with zipfile.ZipFile(io.BytesIO(data)) as rock:
-        items=rock.infolist()
-        if len(items)>1000 or sum(x.file_size for x in items)>16*1024*1024:
-            raise RuntimeError("Oversized bit32 source rock")
-        archives=[x for x in items if x.filename.endswith((".tar.gz",".tgz",".tar.bz2",".tar.xz"))]
+        items=zip_entries(rock)
+        archives=[x for x in items if x.filename.lower().endswith((".zip",".tar.gz",".tgz",".tar.bz2",".tar.xz"))]
         if len(archives)==1:
-            untar(rock.read(archives[0]),target)
+            member=archives[0]
+            payload=rock.read(member)
+            if member.filename.lower().endswith(".zip"):
+                with zipfile.ZipFile(io.BytesIO(payload)) as source:
+                    unzip_source(source,target)
+            else:untar(payload,target)
         elif not archives:
-            for member in items:
-                name=Path(member.filename)
-                if name.is_absolute() or ".." in name.parts or ":" in member.filename or chr(92) in member.filename:
-                    raise RuntimeError("Unsafe source rock member")
-                if member.is_dir():continue
-                dest=target/name
-                dest.parent.mkdir(parents=True,exist_ok=True)
-                with dest.open("xb") as out:out.write(rock.read(member))
+            unzip_source(rock,target)
         else:raise RuntimeError("Ambiguous bit32 source archive")
 
 def only(root,name):
