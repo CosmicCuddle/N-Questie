@@ -1379,6 +1379,9 @@ class App:
 
 def main():
     import sys
+    if sys.argv[1:] == ["--portable-smoke-test"]:
+        from quest_manager_portable_smoke import exercise
+        return exercise()
     if sys.argv[1:] == ["--smoke-test"]:
         # Isolated packaging check: no saved profiles, DB, or addon access.
         import pymysql
