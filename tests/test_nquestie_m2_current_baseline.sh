@@ -454,10 +454,18 @@ clone_run >"$T/default-baseline.out" 2>"$T/default-baseline.err"
 for mode in current baseline; do
     grep -Fq 'PASS: 673 checks' "$T/default-$mode.err"
     grep -Fq '82476 quest fields compared, 0 mismatches' "$T/default-$mode.err"
-    { echo '== stdout'; sed -E 's/ in [0-9]+\.[0-9]+s$/ in N.Ns/' "$T/default-$mode.out"
-      echo '== stderr'; sed -E 's/ in [0-9]+\.[0-9]+s$/ in N.Ns/' "$T/default-$mode.err"; } >"$T/default-$mode.normalized"
+    # Ignore only measured elapsed time, not pointer counts, scan counts,
+    # validation messages or any other text. See job 156351470738.
+    normalize_default() {
+        sed -E \
+            -e 's/ in [0-9]+\.[0-9]+s$/ in N.Ns/' \
+            -e 's/^(\[validate-335\] full cache structural preflight: [0-9]+ pointers, two scans) [0-9]+\.[0-9]+s \(headless CPU only\)$/\1 N.Ns (headless CPU only)/' \
+            "$1"
+    }
+    { echo '== stdout'; normalize_default "$T/default-$mode.out"
+      echo '== stderr'; normalize_default "$T/default-$mode.err"; } >"$T/default-$mode.normalized"
 done
-cmp "$T/default-current.normalized" "$T/default-baseline.normalized"
+diff -u "$T/default-baseline.normalized" "$T/default-current.normalized"
 test -z "$(git -C "$T/clone" status --porcelain --untracked-files=all)"
 echo "NQ_CURRENT_M2_DEFAULT_BASELINE_PASS revision=$baseline"
 # Modern V1 selected-record parity with the pinned pre-feature revision.
