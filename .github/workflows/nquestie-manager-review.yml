@@ -37,6 +37,53 @@ jobs:
           if ($proc.ExitCode -ne 0) { throw "Packaged smoke test failed: $($proc.ExitCode)" }
           Write-Output "NQ_MANAGER_WINDOWS_EXE_SMOKE_PASS"
 
+
+      - name: Assemble temporary development test artifact
+        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "nq-manager-test-package"
+          New-Item -ItemType Directory -Path $package -ErrorAction Stop | Out-Null
+          $exe = Join-Path $env:RUNNER_TEMP "nq-manager-dist/NAXX-Quest-Manager.exe"
+          Copy-Item -LiteralPath $exe -Destination $package -ErrorAction Stop
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $package "NAXX-Quest-Manager.exe")).Hash.ToLowerInvariant()
+          "$hash  NAXX-Quest-Manager.exe" | Set-Content -LiteralPath (Join-Path $package "SHA256SUMS.txt") -Encoding ascii
+          @(
+            "NAXX Quest Manager - Windows x64 development test only"
+            "Commit: $env:GITHUB_SHA"
+            "Run: $env:GITHUB_RUN_ID"
+            "Packaged smoke test: passed"
+            "Native acceptance: pending"
+            "Installation/release approval: false"
+          ) | Set-Content -LiteralPath (Join-Path $package "BUILD.txt") -Encoding ascii
+          @'
+          DEVELOPMENT TEST ONLY - not an official release.
+          Extract into a separate local test folder, outside WoW AddOns and WTF.
+          Verify SHA256SUMS.txt against the executable before running it.
+          PowerShell: Get-FileHash -Algorithm SHA256 .\NAXX-Quest-Manager.exe
+          The executable is not code-signed. Do not disable security protections.
+          Start NAXX-Quest-Manager.exe. No Python installation is required for the GUI.
+          First test the interface, import and draft/backup controls with synthetic data.
+          Direct database tests require a separately authorised read-only account,
+          verified TLS hostname and trusted CA certificate. Never use admin credentials.
+          Compilation requires a separate trusted N-Questie Git checkout, Git,
+          Lua 5.1 and bit32, and matching local M0 validation evidence.
+          Do not connect to a production database or install any generated addon
+          until the owner separately approves the relevant testing scope.
+          Keep private exports, master files and SavedVariables local.
+          Check import, review, marker selection, package validation and recovery.
+          Record unexpected errors without sharing passwords or private database data.
+          '@ | Set-Content -LiteralPath (Join-Path $package "READ-ME.txt") -Encoding ascii
+
+      - name: Retain temporary development executable
+        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NAXX-Quest-Manager-Windows-x64-development-${{ github.sha }}
+          path: ${{ runner.temp }}/nq-manager-test-package/
+          if-no-files-found: error
+          retention-days: 7
+
   disposable-mysql:
     if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
     runs-on: ubuntu-24.04
