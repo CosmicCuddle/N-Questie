@@ -41,7 +41,7 @@ class App:
         self.master_parent = None
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
-        self.status = tk.StringVar(value="Select a local HeidiSQL world export.")
+        self.status = tk.StringVar(value="Enter quest IDs, then read your world database or choose an offline export.")
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure(".", font=("Segoe UI", 12), background="#17212c", foreground="#f2f5f8")
@@ -53,27 +53,34 @@ class App:
         style.configure("Treeview.Heading", background="#31465a", foreground="#f2f5f8")
         panel = ttk.Frame(root, padding=18)
         panel.pack(fill="both", expand=True)
-        ttk.Label(panel, text="Quest Manager • Import and draft review", font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        ttk.Label(panel, text="Local drafts only. No addon, master or server changes.").pack(anchor="w", pady=(2, 12))
-        file_row = ttk.Frame(panel)
+        ttk.Label(panel, text="NAXX Quest Manager", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        ttk.Label(panel, text="Read quests from your world database. Prepare updates locally; no server writes.").pack(anchor="w", pady=(2, 8))
+        style.configure("TNotebook", background="#17212c", borderwidth=0)
+        style.configure("TNotebook.Tab", background="#31465a", foreground="#f2f5f8", padding=(12, 6))
+        style.map("TNotebook.Tab", background=[("selected","#456581")], foreground=[("selected","#ffffff")])
+        tabs=ttk.Notebook(panel);tabs.pack(fill="x",pady=(0,8))
+        main=ttk.Frame(tabs,padding=8);advanced=ttk.Frame(tabs,padding=8)
+        tabs.add(main,text="Import quests");tabs.add(advanced,text="Advanced tools")
+        self.tabs=tabs
+        file_row = ttk.Frame(main)
         file_row.pack(fill="x")
         ttk.Entry(file_row, textvariable=self.path).pack(side="left", fill="x", expand=True)
         ttk.Button(file_row, text="Choose export", command=self.choose).pack(side="left", padx=(8, 0))
-        ttk.Label(panel, text="Quest IDs or ranges (paste up to 100)").pack(anchor="w", pady=(12, 2))
-        ttk.Entry(panel, textvariable=self.ids).pack(fill="x")
-        buttons = ttk.Frame(panel)
+        ttk.Label(main, text="Quest IDs or ranges (paste up to 100)").pack(anchor="w", pady=(12, 2))
+        ttk.Entry(main, textvariable=self.ids).pack(fill="x")
+        buttons = ttk.Frame(main)
         buttons.pack(fill="x", pady=10)
         self.run = ttk.Button(buttons, text="Review selected quests", command=self.start)
         self.run.pack(side="left")
         self.direct = ttk.Button(buttons, text="Read database", command=self.start_direct)
         self.direct.pack(side="left", padx=(8, 0))
-        self.catalogue_button = ttk.Button(buttons,text="Scan catalogue",command=self.start_catalogue)
-        self.catalogue_button.pack(side="left",padx=8)
+        self.catalogue_button = ttk.Button(advanced,text="Scan catalogue",command=self.start_catalogue)
+        self.catalogue_button.pack(anchor="w",pady=(0,4))
         self.edit = ttk.Button(buttons, text="Edit selected quest", command=self.edit_selected, state="disabled")
         self.edit.pack(side="left", padx=8)
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
         self.stop.pack(side="left", padx=8)
-        draft_buttons = ttk.Frame(panel)
+        draft_buttons = ttk.Frame(advanced)
         draft_buttons.pack(fill="x", pady=(0, 8))
         self.save_drafts_button = ttk.Button(draft_buttons, text="Save drafts to file",
                                              command=self.save_drafts, state="disabled")
@@ -90,7 +97,7 @@ class App:
         self.correction_review_button.pack(side="left",padx=8)
         self.correction_compile_button = ttk.Button(draft_buttons,text="Validate title proposal",command=self.compile_correction)
         self.correction_compile_button.pack(side="left")
-        ordinary_buttons = ttk.Frame(panel)
+        ordinary_buttons = ttk.Frame(advanced)
         ordinary_buttons.pack(fill="x", pady=(0, 8))
         self.ordinary_button = ttk.Button(ordinary_buttons, text="Generate ordinary quest candidates", command=self.generate_ordinary, state="disabled")
         self.ordinary_button.pack(side="left")
@@ -100,7 +107,7 @@ class App:
         self.verify_package_button.pack(side="left")
         self.approval_button = ttk.Button(ordinary_buttons, text="Confirm staging review", command=self.inspect_approval)
         self.approval_button.pack(side="left", padx=8)
-        compiler_buttons = ttk.Frame(panel)
+        compiler_buttons = ttk.Frame(advanced)
         compiler_buttons.pack(fill="x", pady=(0,8))
         self.compiler_button = ttk.Button(compiler_buttons, text="Validate confirmed staging with compiler", command=self.compile_staging)
         self.compiler_button.pack(side="left")
@@ -110,7 +117,7 @@ class App:
         self.verify_test_button.pack(side="left")
         self.recover_test_button = ttk.Button(compiler_buttons, text="Recover test / rollback copy", command=self.recover_test_bundle)
         self.recover_test_button.pack(side="left", padx=8)
-        backup_buttons = ttk.Frame(panel)
+        backup_buttons = ttk.Frame(advanced)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
         self.backup_button.pack(side="left")
@@ -121,7 +128,7 @@ class App:
         self.addon_restore_button = ttk.Button(backup_buttons, text="Recover addon folder", command=self.restore_addon)
         self.addon_restore_button.pack(side="left")
 
-        sv_buttons = ttk.Frame(panel)
+        sv_buttons = ttk.Frame(advanced)
         sv_buttons.pack(fill="x", pady=(0, 8))
         self.sv_backup_button = ttk.Button(sv_buttons, text="Back up SavedVariables", command=self.backup_sv)
         self.sv_backup_button.pack(side="left")
@@ -147,6 +154,8 @@ class App:
         self.tree.bind("<<TreeviewSelect>>", self.show)
         detail = ttk.Frame(panes)
         panes.add(detail, weight=2)
+        self.raw_details = tk.BooleanVar(value=False)
+        ttk.Checkbutton(detail,text="Show technical data",variable=self.raw_details,command=self.show).pack(anchor="w")
         self.details = tk.Text(detail, wrap="word", bg="#101923", fg="#f2f5f8",
                                font=("Segoe UI", 12), padx=10, pady=10, state="disabled")
         scroll = ttk.Scrollbar(detail, command=self.details.yview)
@@ -198,7 +207,7 @@ class App:
         values = {}
         for row, (key, label, default) in enumerate((
             ("host", "Certificate-matching host", ""), ("port", "Port", "3306"),
-            ("database", "World database", ""), ("user", "Dedicated SELECT-only user", ""),
+            ("database", "World database", "acore_world"), ("user", "Dedicated SELECT-only user", ""),
             ("ca", "Trusted CA certificate", ""), ("password", "Password", "")
         )):
             ttk.Label(dialog, text=label).grid(row=row, column=0, padx=12, pady=6, sticky="w")
@@ -1039,7 +1048,7 @@ class App:
         name.insert(0, fields["LogTitle"])
         name.pack(fill="x", pady=(0, 10))
         ttk.Label(text_tab, text="Quest log description").pack(anchor="w")
-        description = tk.Text(text_tab, wrap="word", height=8, font=("Segoe UI", 12))
+        description = tk.Text(text_tab, wrap="word", height=8, font=("Segoe UI", 12), bg="#101923", fg="#f2f5f8", insertbackground="#ffffff")
         description.insert("1.0", fields["LogDescription"])
         description.pack(fill="both", expand=True)
         entries = {}
@@ -1123,7 +1132,25 @@ class App:
         self.details.delete("1.0", "end")
         if row is not None:
             display = {"localDraft": candidate, "originalReview": row} if candidate else row
-            self.details.insert("1.0", json.dumps(display, ensure_ascii=False, indent=2))
+            if self.raw_details.get():
+                self.details.insert("1.0", json.dumps(display, ensure_ascii=False, indent=2))
+            else:
+                source=row.get("source",{}); fields=candidate["fields"] if candidate else source
+                lines=[f"Quest {row['id']} — {fields.get('LogTitle',row.get('name','No title available'))}",
+                       "Status: "+("Local draft — not applied" if candidate else row["status"])]
+                if source:
+                    lines.extend([f"Required level: {source.get('MinLevel','Unknown')}   Quest level: {source.get('QuestLevel','Unknown')}",
+                                  "",fields.get("LogDescription",""),"","Objectives:"])
+                    objectives=candidate["proposedObjectives"] if candidate else row.get("objectives",[])
+                    for obj in objectives:
+                        lines.append(f"  {obj['type']} {obj['id']} × {obj['count']}")
+                    if not objectives: lines.append("  None observed.")
+                    for label,direction in (("Starts with","starts"),("Ends with","ends")):
+                        links=row.get("relationships",{}).get(direction,[])
+                        lines.append(label+": "+(", ".join(f"{x['type']} {x['id']}" for x in links) or "Not established"))
+                if row.get("issues"):
+                    lines.extend(["","Review notes:",*["• "+issue for issue in row["issues"]]])
+                self.details.insert("1.0",chr(10).join(lines))
         self.details.configure(state="disabled")
 
 def main():
