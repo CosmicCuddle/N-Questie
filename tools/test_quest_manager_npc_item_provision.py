@@ -1,0 +1,91 @@
+"""Synthetic unit checks for the missing source adapter, no database access."""
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from quest_manager_coordinates import attach
+from quest_manager_mapdata import OUTDOOR
+from quest_manager_npc_item_provision import prepare, generate, checks
+from quest_manager_review import ReviewError
+from test_quest_manager_coordinates import fixture
+
+NPC=930001
+ITEM=930002
+OWNER=930003
+QUEST=930004
+
+class ProvisionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        _,physical,width,height,left,top=OUTDOOR[1519]
+        dbc=Path(self.tmp.name)/"WorldMapArea.dbc"
+        dbc.write_bytes(fixture([(1,physical,1519,0,left,left-width,top,top-height,-1,0,0)]))
+        self.npc={"type":"npc","id":NPC,"template":{"entry":NPC,"name":"Synthetic guide",
+            "minlevel":10,"maxlevel":12,"rank":0,"faction":35,"npcflag":2},
+            "spawns":[{"raw":{"guid":NPC,"id1":NPC,"id2":0,"id3":0,"map":physical,
+                "zoneId":1519,"areaId":1519,"phaseMask":1,"spawnMask":1,
+                "position_x":top-height*.4,"position_y":left-width*.6,"position_z":15},
+                "coordinateStatus":"unconverted","availability":"unverified"}]}
+        self.item={"type":"item","id":ITEM,"template":{"entry":ITEM,"name":"Synthetic document",
+            "class":12,"subclass":0,"startquest":0},"spawns":[]}
+        self.owner={"type":"npc","id":OWNER,"template":{"entry":OWNER,"lootid":OWNER},"spawns":[]}
+        self.row={"id":QUEST,"status":"Review required","issues":[],
+            "dependencies":[self.npc,self.item,self.owner],
+            "lootEvidence":[{"item":ITEM,"candidates":[{"owner":{"type":"npc","id":OWNER},
+                "lootTemplate":OWNER,"scope":"possible-static-loot","availability":"unverified",
+                "path":[{"table":"creature_loot_template","row":{"Entry":OWNER,"Item":ITEM,
+                "Reference":0,"Chance":100,"QuestRequired":1,"LootMode":1,"GroupId":0,
+                "MinCount":1,"MaxCount":1}}]}]}]}
+        self.rows={QUEST:{"startedByNpcs":[NPC],"itemObjectives":[ITEM]}}
+        self.compiled={("npc",NPC):{"exists":False},("npc",OWNER):{"exists":True},("item",ITEM):{"exists":False}}
+        attach([self.row],dbc)
+
+    def test_static_plan_and_existing_sources_unchanged(self):
+        before=copy.deepcopy(self.row)
+        npcs,items=prepare([self.row],self.rows,self.compiled)
+        self.assertEqual(self.row,before)
+        self.assertEqual([p["id"] for p in npcs],[NPC])
+        self.assertEqual([p["id"] for p in items],[ITEM])
+        self.assertEqual(npcs[0]["minLevel"],10)
+        self.assertEqual(npcs[0]["maxLevel"],12)
+        self.assertEqual(npcs[0]["zoneID"],1519)
+        self.assertEqual(items[0]["npcDrops"],[OWNER])
+        self.assertIn("Synthetic guide",generate(npcs,items))
+        self.assertIn("Synthetic document",generate(npcs,items))
+        self.assertIn("compiled source metadata mismatch",checks(npcs,items))
+        self.compiled["npc",NPC]["exists"]=True
+        self.compiled["item",ITEM]["exists"]=True
+        self.assertEqual(prepare([self.row],self.rows,self.compiled),([],[]))
+
+    def test_npc_invalid_metadata_or_ambiguous_spawn_refused(self):
+        for key,value in (("minlevel",13),("rank",5),("faction",0),("npcflag",-1)):
+            row=copy.deepcopy(self.row);row["dependencies"][0]["template"][key]=value
+            with self.subTest(field=key),self.assertRaises(ReviewError):
+                prepare([row],self.rows,self.compiled)
+        for key,value in (("id2",OWNER),("phaseMask",2),("spawnMask",3)):
+            row=copy.deepcopy(self.row);row["dependencies"][0]["spawns"][0]["raw"][key]=value
+            with self.subTest(field=key),self.assertRaises(ReviewError):
+                prepare([row],self.rows,self.compiled)
+
+    def test_item_unsupported_loot_refused(self):
+        for key,value in (("Entry",OWNER+1),("Item",ITEM+1),("Reference",1),("GroupId",1),
+                          ("LootMode",2),("Chance",0),("Chance",float("nan")),("MinCount",2)):
+            row=copy.deepcopy(self.row)
+            row["lootEvidence"][0]["candidates"][0]["path"][0]["row"][key]=value
+            with self.subTest(field=key,value=value),self.assertRaises(ReviewError):
+                prepare([row],self.rows,self.compiled)
+
+    def test_item_start_and_missing_owner_refused(self):
+        row=copy.deepcopy(self.row);row["dependencies"][1]["template"]["startquest"]=QUEST
+        with self.assertRaises(ReviewError):prepare([row],self.rows,self.compiled)
+        self.compiled["npc",OWNER]["exists"]=False
+        with self.assertRaises(ReviewError):prepare([self.row],self.rows,self.compiled)
+
+    def test_conflicting_shared_source_refused(self):
+        second=copy.deepcopy(self.row);second["id"]=QUEST+1
+        second["dependencies"][0]["template"]["name"]="Conflicting synthetic guide"
+        with self.assertRaises(ReviewError):
+            prepare([self.row,second],{**self.rows,QUEST+1:self.rows[QUEST]},self.compiled)
+
+if __name__=="__main__":unittest.main()
