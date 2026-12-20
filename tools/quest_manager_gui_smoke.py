@@ -129,3 +129,59 @@ def exercise(app):
         assert "No installation approval" in app.status.get()
         assert app.records[0]==row and len(app.drafts)==1
         assert str(app.compiler_button.cget("state"))=="normal"
+
+        # Real Tk selection dialogue, synthetic proposals and mocked compiler
+        # boundary only. Full compiler/package recovery is tested by M0.
+        import copy
+        from tkinter import ttk
+        proposal={"markerApproval":False,"nativeValidation":"pending",
+                  "proposedAppend":[{"areaId":1519,"percentX":20.0,"percentY":30.0}],
+                  "unresolved":[]}
+        def entity(kind,eid,p):
+            return {"type":kind,"id":eid,"markerProposals":p}
+        conflict=copy.deepcopy(proposal);conflict["proposedAppend"][0]["percentX"]=25.0
+        unresolved=copy.deepcopy(proposal);unresolved["unresolved"]=[{"reason":"fixture"}]
+        preview={"addedRecords":[920301],"existingRecords":9164,"sourceMarkerReview":{"records":[
+            {"entities":[entity("npc",197,proposal),entity("gameobject",1721,proposal),
+                         entity("npc",198,proposal),entity("npc",199,unresolved)]},
+            {"entities":[entity("npc",197,copy.deepcopy(proposal)),entity("npc",198,conflict)]}]}}
+        target=folder/"combined.nqtest.zip"
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+        def open_markers():
+            app.confirm_marker_bundle((inputs[:4],str(folder),inputs[4],inputs[5],str(target),preview))
+            dialog=next(w for w in app.root.winfo_children() if w.winfo_class()=="Toplevel" and w.title()=="Review map markers — private test bundle")
+            tree=next(w for w in descendants(dialog) if isinstance(w,ttk.Treeview))
+            assert not tree.selection()
+            assert [tuple(map(str,tree.item(i,"values")[:2])) for i in tree.get_children()]==[("gameobject","1721"),("npc","197")]
+            buttons={w.cget("text"):w for w in descendants(dialog) if isinstance(w,ttk.Button)}
+            return dialog,tree,buttons
+        with patch("quest_manager_stage.compile_review") as runner:
+            dialog,tree,buttons=open_markers()
+            buttons["Cancel"].invoke()
+            runner.assert_not_called()
+            assert not target.exists()
+        with (patch("quest_manager_stage.compile_review",return_value=preview) as runner,
+              patch("quest_manager_test_bundle.verify",return_value={"changedFiles":["quest.lua","marker.lua"]}),
+              patch("tkinter.messagebox.askyesno",return_value=True)):
+            dialog,tree,buttons=open_markers()
+            tree.selection_set("1")
+            tree.event_generate("<<TreeviewSelect>>")
+            app.root.update_idletasks()
+            buttons["Build test package"].invoke()
+            await_review(app)
+            runner.assert_called_once_with(*inputs[:4],repo=str(folder),git_exe=inputs[4],lua_exe=inputs[5],
+                bundle_target=str(target),marker_selection=[{"kind":"npc","id":197,"proposal":proposal}])
+            assert "1 marker entities" in app.status.get()
+        with (patch("quest_manager_stage.compile_review",return_value=preview) as runner,
+              patch("quest_manager_test_bundle.verify",return_value={"changedFiles":["quest.lua"]}),
+              patch("tkinter.messagebox.askyesno",return_value=True)):
+            dialog,tree,buttons=open_markers()
+            buttons["Build test package"].invoke()
+            await_review(app)
+            runner.assert_called_once_with(*inputs[:4],repo=str(folder),git_exe=inputs[4],lua_exe=inputs[5],
+                bundle_target=str(target),marker_selection=None)
+        assert app.records[0]==row and len(app.drafts)==1 and not target.exists()
+        print("NQ_MANAGER_GUI_MARKER_SELECTION_PASS selected=1 questOnly=1 cancelled=1")
