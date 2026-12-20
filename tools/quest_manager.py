@@ -281,8 +281,8 @@ class App:
         ttk.Checkbutton(dialog, text="Save / replace connection after successful review (Windows protected)",
                         variable=remember, state=profile_state).grid(row=8, column=0, columnspan=3,
                                                                       sticky="w", padx=12, pady=6)
-        discover_chain = tk.BooleanVar(value=False)
-        ttk.Checkbutton(dialog, text="Discover linked quests (up to 100, read-only)", variable=discover_chain,state="disabled" if catalogue_inputs else "normal").grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
+        discover_chain = tk.BooleanVar(value=catalogue_inputs is None)
+        ttk.Checkbutton(dialog, text="Automatically include linked quests for review (up to 100, read-only)", variable=discover_chain,state="disabled" if catalogue_inputs is not None else "normal").grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
         ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=10, column=0, columnspan=3, padx=12, pady=8)
         def submit():
             try:
@@ -526,7 +526,11 @@ class App:
                 for index, row in enumerate(value):
                     self.tree.insert("", "end", iid=str(index),
                                      values=(row["id"], row.get("name", "—"), row["status"]))
-                status = f"{len(value)} selected records reviewed. Title-only review candidates available after editing."
+                discovered=sum(r.get("chainEvidence",{}).get("seed") is False for r in value)
+                status = f"{len(value)} imported records reviewed."
+                if discovered:
+                    status += f" {discovered} linked quest(s) found automatically."
+                status += " Review the records before preparing an update."
                 if pending is not None and profiles.verified_review(value):
                     try:
                         profiles.save(pending)
@@ -906,7 +910,7 @@ class App:
         dialog.geometry("900x620");dialog.minsize(680,460)
         dialog.transient(self.root);dialog.grab_set()
         count=len(report["addedRecords"])
-        ttk.Label(dialog,text=f"{len(outcomes)} requested quests • {count} supported additions",
+        ttk.Label(dialog,text=f"{len(outcomes)} imported quests • {count} supported additions",
                   font=("Segoe UI",14,"bold")).pack(anchor="w",padx=12,pady=(12,4))
         ttk.Label(dialog,text="Review supported additions and database title corrections together. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
         if report.get("guidedSetupWarning"):
