@@ -784,7 +784,9 @@ class App:
                 paths.append(selected)
             if not messagebox.askyesno("Trusted compiler setup","Use these trusted local tools and checkout to compile a disposable development copy? No server or live addon writes.",parent=self.root): return
             remember=profiles.supported() and messagebox.askyesno("Remember compiler setup","Remember the verified compiler paths and exact checkout revision on this Windows account after successful preparation? You can change them from Advanced tools.",parent=self.root)
-            checkout,git_path,lua_path=toolchain.paths(checkout,*paths)
+            try:checkout,git_path,lua_path=toolchain.paths(checkout,*paths)
+            except ReviewError as error:
+                self.status.set(str(error));return
         else:
             try:checkout,git_path,lua_path=toolchain.validate(settings)
             except ReviewError as error:
@@ -932,6 +934,7 @@ class App:
                 dialog.destroy()
                 def work():
                     try:
+                        if report.get("guidedSetup"):toolchain.validate(report["guidedSetup"],check_revision=True)
                         result=correction_stage.compile_titles(*title_review["inputs"],repo=value[1],
                             git_exe=value[2],lua_exe=value[3],confirmed_binding=binding,bundle_target=value[4])
                         checked=test_bundle.verify(value[4])
@@ -1006,6 +1009,7 @@ class App:
             dialog.destroy()
             def work():
                 try:
+                    if report.get("guidedSetup"):toolchain.validate(report["guidedSetup"],check_revision=True)
                     extra={"title_review":title_review} if title_review else {}
                     result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,
                         bundle_target=target,marker_selection=selected or None,**extra)
