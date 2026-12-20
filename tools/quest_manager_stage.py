@@ -20,7 +20,7 @@ from quest_manager_draft_file import _unique
 from quest_manager_editor import Drafts
 from quest_manager_effective_titles import read_index, MAX_BYTES
 from quest_manager_master import load
-from quest_manager_ordinary import convert, generate
+from quest_manager_ordinary import convert, convert_batch, generate, linked_ids
 from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes, json_bytes, baseline_inventory
 from quest_manager_review import ReviewError
 import quest_manager_test_bundle as test_bundle
@@ -201,6 +201,8 @@ def compare(base,staged,rows,plan,title_changes=None):
                 ids("finishedByNpcs")+"/"+ids("finishedByGameObjects")+"/-",
                 ids("killNpcs"),ids("objectObjectives"),ids("itemObjectives")]
         if list(fields[:5])!=wanted or fields[5:8]!=("-","-","-"): raise ReviewError("Compiled objective or relationship mismatch.")
+        if fields[13:16]!=(ids("preQuestSingle"),"-","-"):
+            raise ReviewError("Compiled prerequisite relationship mismatch.")
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
@@ -220,7 +222,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         raise ReviewError("Candidate changed after confirmation.")
     original=projection(evidence)
     if original[-1]!=binding["evidenceSha256"]: raise ReviewError("Selected evidence changed.")
-    rows={r["id"]:convert(r)[0] for r in selected};plan=relation_plan(rows)
+    rows={q:data for q,(data,_) in convert_batch(selected,original[0],original[1]).items()};plan=relation_plan(rows)
     source_plan=source_audit.plan(selected)
     title_binding=None;title_records=[];title_changes={}
     if title_review is not None:
@@ -432,7 +434,19 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
         if type(qid) is not int or not 1<=qid<=MAX_ID or qid in seen:
             raise ReviewError("Invalid or duplicate imported quest ID.")
         seen.add(qid)
-        title=row.get("source",{}).get("LogTitle",row.get("name","Unknown"))
+    linked=linked_ids(records);chain_error=None
+    if linked:
+        try:
+            convert_batch([r for r in records if r["id"] in linked],names,hidden)
+        except ReviewError as exc:
+            chain_error=str(exc)
+    seen.clear()
+    for row in records:
+        qid=row.get("id")
+        if type(qid) is not int or not 1<=qid<=MAX_ID or qid in seen:
+            raise ReviewError("Invalid or duplicate imported quest ID.")
+        seen.add(qid)
+        title=(row.get("source") or {}).get("LogTitle",row.get("name","Unknown"))
         result={"id":qid,"title":title}
         if qid in hidden or qid in PROTECTED or qid in EXCLUDED or row.get("status")=="Excluded":
             result.update(status="Protected",reason="Established exclusion or dedicated custom path; no automatic change.")
@@ -443,6 +457,12 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
             count=len(comparison["differences"]);unknown=len(comparison["unavailable"])
             result.update(status="Existing quest",effectiveTitle=names[qid],comparison=comparison,
                           reason=f"{count} observed field difference(s); {unknown} unavailable comparison field(s). Existing record preserved.")
+        elif qid in linked:
+            if chain_error:
+                result.update(status="Needs review",reason="Complete linked batch not generated: "+chain_error)
+            else:
+                eligible.append(row)
+                result.update(status="New quest",reason="Supported complete linear chain; isolated compiler review required.")
         else:
             try:
                 convert(row)
