@@ -197,8 +197,6 @@ def compare(base,staged,rows,plan):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
 def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None,bundle_target=None,marker_selection=None):
-    if marker_selection is not None and bundle_target is not None:
-        raise ReviewError("Combined marker test bundle is not supported yet; choose isolated report.")
     if bundle_target is not None: bundle_target=test_bundle.target_path(bundle_target)
     repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
     if any(p.casefold() in ("addons","wtf") for p in repo.parts): raise ReviewError("Choose a separate trusted development checkout.")
