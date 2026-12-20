@@ -65,6 +65,8 @@ class App:
         self.run.pack(side="left")
         self.direct = ttk.Button(buttons, text="Read database", command=self.start_direct)
         self.direct.pack(side="left", padx=(8, 0))
+        self.catalogue_button = ttk.Button(buttons,text="Scan catalogue",command=self.start_catalogue)
+        self.catalogue_button.pack(side="left",padx=8)
         self.edit = ttk.Button(buttons, text="Edit selected quest", command=self.edit_selected, state="disabled")
         self.edit.pack(side="left", padx=8)
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
@@ -167,16 +169,24 @@ class App:
         if self.confirm_replace():
             self.launch(lambda: preview(ids, *read_snapshot(path, ids, self.cancel.is_set)))
 
-    def start_direct(self):
+    def start_catalogue(self):
+        if self.busy: return
+        master=filedialog.askopenfilename(parent=self.root,title="Choose private master revision",filetypes=[("Quest master","*.nqmaster.json")])
+        if not master: return
+        evidence=filedialog.askopenfilename(parent=self.root,title="Choose complete compiled M0 evidence",filetypes=[("Validation log","*.log *.txt")])
+        if not evidence: return
+        self.start_direct(catalogue_inputs=(master,evidence))
+
+    def start_direct(self,catalogue_inputs=None):
         if self.busy:
             return
         try:
-            ids = parse_ids(self.ids.get())
+            ids = [] if catalogue_inputs is not None else parse_ids(self.ids.get())
         except ReviewError as error:
             self.status.set(str(error))
             return
         dialog = tk.Toplevel(self.root)
-        dialog.title("Read-only world connection")
+        dialog.title("Read-only catalogue comparison" if catalogue_inputs else "Read-only world connection")
         dialog.transient(self.root)
         dialog.grab_set()
         values = {}
@@ -243,7 +253,7 @@ class App:
                         variable=remember, state=profile_state).grid(row=8, column=0, columnspan=3,
                                                                       sticky="w", padx=12, pady=6)
         discover_chain = tk.BooleanVar(value=False)
-        ttk.Checkbutton(dialog, text="Discover linked quests (up to 100, read-only)", variable=discover_chain).grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
+        ttk.Checkbutton(dialog, text="Discover linked quests (up to 100, read-only)", variable=discover_chain,state="disabled" if catalogue_inputs else "normal").grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
         ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=10, column=0, columnspan=3, padx=12, pady=8)
         def submit():
             try:
@@ -259,24 +269,54 @@ class App:
                 loaded[0] = None
                 message.set("Connection details changed. Re-enter the password for this endpoint.")
                 return
-            if not self.confirm_replace(parent=dialog):
+            if catalogue_inputs is None and not self.confirm_replace(parent=dialog):
                 return
-            self.pending_profile = profile if remember.get() and profiles.supported() else None
+            self.pending_profile = profile if catalogue_inputs is None and remember.get() and profiles.supported() else None
             loaded[0] = None
             values["password"].delete(0, "end")
             dbc_path = dbc.get().strip()
             follow_links = discover_chain.get()
             dialog.destroy()
             def operation():
-                records = read_world(profile, ids, self.cancel.is_set, discover_chain=follow_links)
+                records = read_world(profile, ids, self.cancel.is_set, discover_chain=follow_links, catalogue_inputs=catalogue_inputs)
+                if catalogue_inputs is not None: return records
                 if dbc_path:
                     attach_map_evidence(records, dbc_path, self.cancel.is_set)
                 return records
-            self.launch(operation)
+            self.launch(operation,catalogue_preview=catalogue_inputs is not None)
         ttk.Button(dialog, text="Verify access and review", command=submit).grid(row=11, column=1, pady=12)
         ttk.Button(dialog, text="Cancel", command=dialog.destroy).grid(row=11, column=0, pady=12)
 
-    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False):
+    def show_catalogue(self,report):
+        dialog=tk.Toplevel(self.root);dialog.title("Private catalogue comparison");dialog.geometry("900x620")
+        dialog.transient(self.root);dialog.grab_set()
+        counts=report["counts"]
+        ttk.Label(dialog,text=f"Master revision {report['masterRevision']}; observed {report['observed']} quests. New candidates: {counts['newCandidates']}; changed: {counts['changed']}; missing: {counts['missing']}; protected: {counts['protected']}.",wraplength=850).pack(padx=12,pady=8)
+        ttk.Label(dialog,text="Selected template fields only. No deletion or gameplay approval. Select up to 100 candidates to populate the import IDs.",wraplength=850).pack(padx=12,pady=6)
+        frame=ttk.Frame(dialog);frame.pack(fill="both",expand=True,padx=12,pady=8)
+        tree=ttk.Treeview(frame,columns=("id","title","status"),show="headings",selectmode="extended")
+        for col,width in (("id",90),("title",330),("status",380)): tree.heading(col,text=col.title());tree.column(col,width=width)
+        scroll=ttk.Scrollbar(frame,command=tree.yview);tree.configure(yscrollcommand=scroll.set);scroll.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
+        rows={str(r["id"]):r for r in report["records"]}
+        for key,r in rows.items(): tree.insert("","end",iid=key,values=(r["id"],r["title"],r["status"]))
+        detail=tk.StringVar(value="Select a row to see changed fields.")
+        ttk.Label(dialog,textvariable=detail,wraplength=850).pack(padx=12,pady=6)
+        def describe(_event):
+            selection=tree.selection()
+            if len(selection)==1: detail.set(", ".join(rows[selection[0]]["fields"]) or rows[selection[0]]["status"])
+            else: detail.set(f"{len(selection)} selected.")
+        tree.bind("<<TreeviewSelect>>",describe)
+        def choose():
+            selected=[rows[k] for k in tree.selection()]
+            if not 1<=len(selected)<=100 or not all(r["selectable"] for r in selected):
+                detail.set("Choose 1–100 new or changed candidates. Missing records cannot be automatically imported.");return
+            self.ids.set(", ".join(str(r["id"]) for r in selected));dialog.destroy()
+            self.status.set("Candidate IDs ready. Use Read database to review; existing drafts retained.")
+        buttons=ttk.Frame(dialog);buttons.pack(fill="x",padx=12,pady=8)
+        ttk.Button(buttons,text="Use selected IDs",command=choose).pack(side="left")
+        ttk.Button(buttons,text="Close",command=dialog.destroy).pack(side="right")
+
+    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
@@ -302,12 +342,13 @@ class App:
         self.cancel.clear()
         self.run.configure(state="disabled")
         self.direct.configure(state="disabled")
+        self.catalogue_button.configure(state="disabled")
         self.stop.configure(state="disabled" if folder_recovery or master_open or approval_preview else "normal")
         self.status.set("Copying offline addon files. Existing records and files remain unchanged." if folder_recovery else "Reading selected records. Previous review remains unchanged until complete.")
         def worker():
             try:
                 result = operation()
-                self.events.put(("approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
+                self.events.put(("catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
@@ -324,6 +365,7 @@ class App:
             pending, self.pending_profile = self.pending_profile, None
             self.run.configure(state="normal")
             self.direct.configure(state="normal")
+            self.catalogue_button.configure(state="normal")
             self.stop.configure(state="disabled")
             if self.cancel.is_set():
                 self.status.set("Import cancelled. Previous review retained.")
@@ -331,6 +373,9 @@ class App:
                 self.status.set(value)
             elif kind == "folder_recovery":
                 self.status.set(value)
+            elif kind == "catalogue_preview":
+                self.status.set("Catalogue comparison complete; previous review and drafts retained.")
+                self.show_catalogue(value)
             elif kind == "approval_preview":
                 self.status.set("Exact review checked. Inspect the staging-only confirmation.")
                 self.confirm_approval(value)

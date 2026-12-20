@@ -10,6 +10,7 @@ from quest_manager_review import (ADDON_FIELDS, EXCLUDED, LINKS, MAX_BATCH,
 from quest_manager_dependencies import collect, TABLES as DEPENDENCY_TABLES
 from quest_manager_conditions import collect_conditions
 import quest_manager_chains as chains
+import quest_manager_catalogue as catalogue
 
 MAX_ROWS = 2000
 
@@ -88,14 +89,15 @@ def strict_driver_connection(profile):
                          cursorclass=DictCursor)
 
 
-def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_connection, *, discover_chain=False):
+def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_connection, *, discover_chain=False, catalogue_inputs=None):
     profile.validate()
-    if (not ids or len(ids) > MAX_BATCH
+    if catalogue_inputs is not None and (ids or discover_chain): raise ReviewError("Catalogue scan is separate from selected import.")
+    if catalogue_inputs is None and (not ids or len(ids) > MAX_BATCH
             or any(type(i) is not int or not 1 <= i <= MAX_ID for i in ids)):
         raise ReviewError("Invalid selected quest IDs.")
     ids = sorted(set(ids))
     wanted = [i for i in ids if i not in EXCLUDED]
-    if not wanted:
+    if not wanted and catalogue_inputs is None:
         return preview(ids, {}, {}, {}, set())
     connection = None
     cursor = None
@@ -134,6 +136,9 @@ def read_world(profile, ids, cancelled=lambda: False, connect=strict_driver_conn
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         cursor.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         in_transaction = True
+        if catalogue_inputs is not None:
+            stage="catalogue comparison"
+            return catalogue.scan(query,*catalogue_inputs)
         seeds=tuple(ids);edges=[]
         if discover_chain:
             stage="linked quest discovery"
