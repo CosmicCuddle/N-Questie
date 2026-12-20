@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from quest_manager_correction_review import verify_saved
 from quest_manager_master import select, load
-from quest_manager_generate import generate
+from quest_manager_generate import generate, guarded_pairs, lua_title
 from quest_manager_package import ROOTS, REQUIRED, hash_bytes, json_bytes
 from quest_manager_addon_backup import relative_name, plain, MAX_TOTAL, MAX_FILES
 from quest_manager_stage import projection, run_compile, executable, replace_once, git, sha_file, preflight, VALIDATOR
@@ -41,13 +41,15 @@ def snapshot(repo,git_exe):
 
 def inspect(proposal,master,evidence,repo,git_exe=None):
     review,digest=verify_saved(proposal,master,evidence)
-    if review["mode"]!="title": raise ReviewError("Exclusion activation needs separately approved behaviour.")
+    if review["mode"] not in ("title","source-title"): raise ReviewError("Exclusion activation needs separately approved behaviour.")
     checkout=snapshot(repo,executable("git",git_exe))
     return {"format":"naxx-correction-staging-binding-v1","scope":"isolated-title-compiler-only",
             "proposal":review,"proposalSha256":digest,"checkout":checkout,
             "installationApproved":False,"generationApproved":False}
 
-def compile_titles(proposal,master,evidence,*,repo,confirmed_binding,git_exe=None,lua_exe=None):
+def compile_titles(proposal,master,evidence,*,repo,confirmed_binding,git_exe=None,lua_exe=None,bundle_target=None):
+    import quest_manager_test_bundle as test_bundle
+    if bundle_target is not None: bundle_target=test_bundle.target_path(bundle_target)
     git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe);repo=Path(repo).resolve()
     binding=inspect(proposal,master,evidence,repo,git_exe)
     if binding!=confirmed_binding: raise ReviewError("Proposal, evidence or checkout changed; review again.")
@@ -55,7 +57,10 @@ def compile_titles(proposal,master,evidence,*,repo,confirmed_binding,git_exe=Non
     ids=[r["id"] for r in review["records"]]
     rows,drafts,_=select(master,ids)
     if verify_saved(proposal,master,evidence)!=(review,binding["proposalSha256"]): raise ReviewError("Reviewed inputs changed.")
-    candidate=generate(rows,drafts)
+    if review["mode"]=="source-title":
+        candidate=guarded_pairs([f"    [{r['id']}] = {{{lua_title(r['operation']['expected'])}, {lua_title(r['operation']['replacement'])}}}," for r in review["records"]])
+    else:
+        candidate=generate(rows,drafts)
     expected_names={r["id"]:r["operation"]["replacement"] for r in review["records"]}
     original=projection(evidence)
     if original[-1]!=review["evidenceSha256"]: raise ReviewError("Compiled evidence changed.")
@@ -88,11 +93,16 @@ def compile_titles(proposal,master,evidence,*,repo,confirmed_binding,git_exe=Non
             wanted=hash_bytes(staged_bytes) if name==CORRECTION.as_posix() else checkout["files"][name]
             if sha_file(root/name)!=wanted: raise ReviewError("Unexpected staged runtime file change.")
         if inspect(proposal,master,evidence,repo,git_exe)!=binding: raise ReviewError("Reviewed inputs or trusted checkout changed during compilation.")
-        return {"format":"naxx-quest-title-compile-v1","binding":binding,"compilerValidation":"passed-isolated",
+        result={"format":"naxx-quest-title-compile-v1","binding":binding,"compilerValidation":"passed-isolated",
                 "changedIds":ids,"existingRecords":len(expected),"protectedHiddenIds":len(staged[1]),
                 "baselineCompiledSha256":baseline[-1],"stagedCompiledSha256":staged[-1],
                 "stagedCorrectionSha256":hash_bytes(staged_bytes),"nativeValidation":"pending",
                 "generationApproved":False,"installationApproved":False}
+        if bundle_target is not None:
+            runtime={name:{"sha256":checkout["files"][name]} for name in checkout["runtime"]}
+            result["baselineRuntimeSha256"]=hash_bytes(json_bytes({name:entry["sha256"] for name,entry in runtime.items()}))
+            test_bundle.build(bundle_target,root,repo,runtime,result)
+        return result
 
 def save_report(target,proposal,master,evidence,*,repo,confirmed_binding,git_exe=None,lua_exe=None):
     target=Path(target)
