@@ -20,7 +20,7 @@ from quest_manager_draft_file import _unique
 from quest_manager_editor import Drafts
 from quest_manager_effective_titles import read_index, MAX_BYTES
 from quest_manager_master import load
-from quest_manager_ordinary import convert, convert_batch, generate, linked_ids
+from quest_manager_ordinary import convert, convert_batch, generate, linked_components
 from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes, json_bytes, baseline_inventory
 from quest_manager_review import ReviewError
 import quest_manager_test_bundle as test_bundle
@@ -435,12 +435,14 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
         if type(qid) is not int or not 1<=qid<=MAX_ID or qid in seen:
             raise ReviewError("Invalid or duplicate imported quest ID.")
         seen.add(qid)
-    linked=linked_ids(records);chain_error=None
-    if linked:
+    chain_results={}
+    for component in linked_components(records):
+        error=None
         try:
-            convert_batch([r for r in records if r["id"] in linked],names,hidden)
+            convert_batch(component,names,hidden)
         except ReviewError as exc:
-            chain_error=str(exc)
+            error=str(exc)
+        for row in component:chain_results[row["id"]]=error
     seen.clear()
     for row in records:
         qid=row.get("id")
@@ -458,9 +460,9 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
             count=len(comparison["differences"]);unknown=len(comparison["unavailable"])
             result.update(status="Existing quest",effectiveTitle=names[qid],comparison=comparison,
                           reason=f"{count} observed field difference(s); {unknown} unavailable comparison field(s). Existing record preserved.")
-        elif qid in linked:
-            if chain_error:
-                result.update(status="Needs review",reason="Complete linked batch not generated: "+chain_error)
+        elif qid in chain_results:
+            if chain_results[qid]:
+                result.update(status="Needs review",reason="Complete linked chain not generated: "+chain_results[qid])
             else:
                 eligible.append(row)
                 result.update(status="New quest",reason="Supported complete linear chain; isolated compiler review required.")
