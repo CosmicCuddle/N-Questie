@@ -67,7 +67,16 @@ def main(log):
             for spawn in dep.get("spawns",[]):
                 spawn.setdefault("coordinateStatus","unverified")
         attach([rows[0]],dbc)
-        workspace,inputs,guided_preview=prepare_guided(rows,repo=repo)
+        # Mixed batch: preserve every requested disposition, but compile only
+        # supported new IDs after the GUI explicitly confirms that subset.
+        existing={"id":1200,"status":"Review required","name":"Existing synthetic source"}
+        protected={"id":66001,"status":"Excluded"}
+        missing={"id":920399,"status":"Unverified"}
+        unsupported=fixture(920398,"npc")
+        unsupported["source"]["Flags"]=1
+        workspace,inputs,guided_preview=prepare_guided(rows+[existing,protected,missing,unsupported],repo=repo)
+        outcomes={entry["id"]:entry["status"] for entry in guided_preview.pop("guidedOutcomes")}
+        assert outcomes=={**{qid:"New quest" for qid in IDS},1200:"Existing quest",66001:"Protected",920399:"Unavailable",920398:"Needs review"}
         receipt,master,package,evidence=map(Path,inputs)
         assert guided_preview["addedRecords"]==list(IDS) and not guided_preview["installationApproved"]
         assert all(path.is_file() and Path(workspace.name) in path.parents for path in (receipt,master,package,evidence))
