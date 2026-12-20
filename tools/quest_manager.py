@@ -411,7 +411,7 @@ class App:
         ttk.Button(buttons,text="Compile isolated titles only",command=confirm).pack(side="left")
         ttk.Button(buttons,text="Cancel",command=dialog.destroy).pack(side="right")
 
-    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False, correction_preview=False, correction_compile_preview=False):
+    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False, correction_preview=False, correction_compile_preview=False, marker_preview=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
@@ -445,7 +445,7 @@ class App:
         def worker():
             try:
                 result = operation()
-                self.events.put(("correction_compile_preview" if correction_compile_preview else "correction_preview" if correction_preview else "catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
+                self.events.put(("marker_preview" if marker_preview else "correction_compile_preview" if correction_compile_preview else "correction_preview" if correction_preview else "catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
@@ -470,6 +470,9 @@ class App:
                 self.status.set(value)
             elif kind == "folder_recovery":
                 self.status.set(value)
+            elif kind == "marker_preview":
+                self.status.set("Review optional marker additions before building the private test bundle.")
+                self.confirm_marker_bundle(value)
             elif kind == "correction_compile_preview":
                 self.status.set("Exact title proposal and checkout verified; confirm isolated staging.")
                 self.confirm_correction_compile(value)
@@ -749,11 +752,15 @@ class App:
         else:
             target=filedialog.asksaveasfilename(parent=self.root,defaultextension=compiler_stage.SUFFIX,initialfile="staging.nqcompile.json",filetypes=[("Private compiler report","*.nqcompile.json")])
         if not target: return
+        if test_output:
+            def work():
+                result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
+                return (paths,checkout,git_path,lua_path,target,result)
+            self.launch(work,folder_recovery=True,marker_preview=True)
+            self.status.set("Compiling reviewed quests and discovering eligible marker proposals. No live writes.")
+            return
         def work():
-            if test_output:
-                result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,bundle_target=target)
-            else:
-                result=compiler_stage.save_report(target,*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
+            result=compiler_stage.save_report(target,*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
             source_review=result.get("sourceMarkerReview",{})
             unresolved=sum(e["status"].endswith("review required") for r in source_review.get("records",[]) for e in r["entities"])
             summary=f"Isolated compiler passed: {len(result['addedRecords'])} candidates; {result['existingRecords']} existing records preserved."
@@ -762,13 +769,71 @@ class App:
         self.launch(work,folder_recovery=True)
         self.status.set("Validating exact inputs and compiling disposable baseline and staged data. No live addon writes.")
 
+    def confirm_marker_bundle(self,value):
+        paths,checkout,git_path,lua_path,target,report=value
+        # The compiler will independently recheck the exact receipt and every
+        # selected proposal. This UI never grants native or install approval.
+        candidates={}; conflicts=set(); blocked=set()
+        for record in report.get("sourceMarkerReview",{}).get("records",[]):
+            for entity in record.get("entities",[]):
+                if entity.get("type") not in ("npc","gameobject"): continue
+                key=(entity["type"],entity["id"]);proposal=entity.get("markerProposals")
+                if not proposal or not proposal.get("proposedAppend") or proposal.get("unresolved"):
+                    blocked.add(key);continue
+                if key in candidates and candidates[key]!=proposal: conflicts.add(key)
+                candidates[key]=proposal
+        for key in blocked|conflicts: candidates.pop(key,None)
+        dialog=tk.Toplevel(self.root);dialog.title("Review map markers — private test bundle")
+        dialog.geometry("880x650");dialog.minsize(650,480)
+        dialog.transient(self.root);dialog.grab_set()
+        ttk.Label(dialog,text="Choose optional static marker additions. Nothing is selected automatically. Existing coordinates are retained. Native gameplay and installation are not approved.",wraplength=720).pack(padx=12,pady=8)
+        body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=8)
+        tree=ttk.Treeview(body,columns=("kind","id","points"),show="headings",selectmode="extended",height=8)
+        for col,label,width in (("kind","Source type",150),("id","Entry ID",100),("points","New points",100)):
+            tree.heading(col,text=label);tree.column(col,width=width)
+        scroll=ttk.Scrollbar(body,command=tree.yview);tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
+        keys=sorted(candidates)
+        for index,key in enumerate(keys):
+            tree.insert("","end",iid=str(index),values=(*key,len(candidates[key]["proposedAppend"])))
+        details=tk.Text(dialog,wrap="word",height=10,font=("Segoe UI",11))
+        details.pack(fill="both",expand=True,padx=12,pady=4)
+        def show_details(_event=None):
+            lines=[]
+            for iid in tree.selection():
+                key=keys[int(iid)]
+                lines.append(f"{key[0]} {key[1]}")
+                for point in candidates[key]["proposedAppend"]:
+                    lines.append(f"  Area {point['areaId']}: {point['percentX']:.3f}%, {point['percentY']:.3f}%")
+            details.configure(state="normal");details.delete("1.0","end")
+            details.insert("1.0",chr(10).join(lines) or "No marker selected. Build quest-only if no new map points are needed.")
+            details.configure(state="disabled")
+        tree.bind("<<TreeviewSelect>>",show_details);show_details()
+        ttk.Label(dialog,text=f"{len(keys)} reviewable entities. {len(blocked|conflicts)} unavailable or conflicting entities omitted. Unresolved source observations remain in the compiler report.",wraplength=720).pack(padx=12,pady=4)
+        actions=ttk.Frame(dialog);actions.pack(fill="x",padx=12,pady=8)
+        def build_selected():
+            selected=[{"kind":keys[int(i)][0],"id":keys[int(i)][1],"proposal":candidates[keys[int(i)]]} for i in tree.selection()]
+            if len(selected)>100:
+                messagebox.showerror("Selection limit","Choose at most 100 marker entities.",parent=dialog);return
+            if not messagebox.askyesno("Confirm private test package",f"Compile {len(report['addedRecords'])} quests and {len(selected)} explicitly selected marker entities in a disposable checkout? No installation or release approval.",parent=dialog): return
+            dialog.destroy()
+            def work():
+                result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,
+                    bundle_target=target,marker_selection=selected or None)
+                checked=test_bundle.verify(target)
+                return f"Private test bundle verified: {len(result['addedRecords'])} quests, {len(selected)} marker entities, {len(checked['changedFiles'])} changed files. Native testing pending."
+            self.launch(work,folder_recovery=True)
+            self.status.set("Rechecking exact inputs and selected markers; building private test and rollback copies.")
+        ttk.Button(actions,text="Build test package",command=build_selected).pack(side="left")
+        ttk.Button(actions,text="Cancel",command=dialog.destroy).pack(side="right")
+
     def verify_test_bundle(self):
         if self.busy: return
         path=filedialog.askopenfilename(parent=self.root,title="Choose private test bundle",filetypes=[("Test bundle","*.nqtest.zip")])
         if not path: return
         def work():
             result=test_bundle.verify(path)
-            return f"Test bundle integrity verified: {result['runtimeFiles']} files per copy, one intended changed file. Native testing and installation approval remain pending."
+            return f"Test bundle integrity verified: {result['runtimeFiles']} files per copy, {len(result['changedFiles'])} intended changed file(s). Native testing and installation approval remain pending."
         self.launch(work,folder_recovery=True)
 
     def recover_test_bundle(self):
