@@ -72,8 +72,13 @@ def external_environment():
 def external_options():
     return {"creationflags":subprocess.CREATE_NO_WINDOW} if os.name=="nt" else {}
 
-def compiler_env():
-    env={k:v for k,v in os.environ.items() if not k.startswith(("NQ_","LUA_INIT"))}
+def compiler_env(lua=None):
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith(("NQ_","LUA_INIT"))}
+    if lua and getattr(sys,"frozen",False) and Path(lua).resolve()==(Path(sys._MEIPASS)/"nq-portable"/"compiler"/"lua.exe").resolve():
+        # Only trusted staged local Lua modules and static bit32. Never use
+        # ambient module search paths or external DLLs for the bundled tool.
+        env={k:v for k,v in env.items() if not k.upper().startswith("LUA_")}
+        env["LUA_PATH"]="./?.lua;./?/init.lua";env["LUA_CPATH"]=""
     env.update(NQ_VALIDATE_EXPECT_LEVEL_COUNT="58",NQ_STAGE3_PUBLIC_INDEX="1")
     return env
 
@@ -81,7 +86,7 @@ def preflight(lua,root):
     try:
         code="assert(_VERSION == 'Lua 5.1'); assert(require('bit32')); io.write('NQ_LUA51_READY')"
         with external_environment():
-            result=subprocess.run([lua,"-e",code],cwd=root,env=compiler_env(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,**external_options())
+            result=subprocess.run([lua,"-e",code],cwd=root,env=compiler_env(lua),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,**external_options())
         if result.returncode or result.stdout!=b"NQ_LUA51_READY":
             raise ReviewError("Lua 5.1 with working bit32 is required.")
     except (OSError,subprocess.SubprocessError):
@@ -163,7 +168,7 @@ def diagnostic(plan):
     return chr(10).join(lines)
 
 def run_compile(root,log,lua):
-    env=compiler_env()
+    env=compiler_env(lua)
     try:
         with log.open("wb") as stream:
             with external_environment():
