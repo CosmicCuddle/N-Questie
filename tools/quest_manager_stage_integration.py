@@ -98,6 +98,7 @@ def main(log):
         unsupported["source"]["Flags"]=1
         workspace,inputs,guided_preview=prepare_guided(rows+[existing,protected,missing,unsupported],repo=repo)
         dispositions=guided_preview.pop("guidedOutcomes")
+        assert guided_preview.pop("guidedTitleReview") is None
         outcomes={entry["id"]:entry["status"] for entry in dispositions}
         existing_result=next(entry for entry in dispositions if entry["id"]==1200)
         assert existing_result["comparison"]["unavailable"] and not existing_result["comparison"]["differences"]
