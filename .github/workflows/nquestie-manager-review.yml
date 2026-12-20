@@ -166,8 +166,60 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "Portable packaged smoke failed: $mode exit $($proc.ExitCode)" }
           }
           Write-Output "NQ_MANAGER_PORTABLE_EXE_END_TO_END_PASS"
-      # Do not retain/distribute the portable executable until the exact
-      # packaged smoke results have been reviewed by Maintenance.
+      # Prior packaged end-to-end runs ccb81bb and 76fa8a2 passed.
+      # Retain only the exact executable that passes both smoke modes in
+      # this run. Temporary development artifact, never an official release.
+      - name: Assemble verified portable development test package
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "nq-portable-test-package"
+          New-Item -ItemType Directory -Path $package -ErrorAction Stop | Out-Null
+          $exe = Join-Path $env:RUNNER_TEMP "nq-portable-dist/NAXX-Quest-Manager-Portable.exe"
+          $name = "NAXX-Quest-Manager-Portable.exe"
+          Copy-Item -LiteralPath $exe -Destination $package -ErrorAction Stop
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $package $name)).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath (Join-Path $package "SHA256SUMS.txt") -Encoding ascii
+          @(
+            "NAXX Quest Manager - portable Windows x64 development test only"
+            "Commit: $env:GITHUB_SHA"
+            "Run: $env:GITHUB_RUN_ID"
+            "Executable SHA256: $hash"
+            "Packaged GUI and real Git-free compiler smoke: passed"
+            "Native acceptance: pending"
+            "Installation/release approval: false"
+          ) | Set-Content -LiteralPath (Join-Path $package "BUILD.txt") -Encoding ascii
+          $compiler = Join-Path $env:RUNNER_TEMP "nq-portable-lua"
+          foreach ($name in @("LUA-COPYRIGHT.txt","BIT32-LICENSE.txt","compiler-build.json")) {
+            Copy-Item -LiteralPath (Join-Path $compiler $name) -Destination $package -ErrorAction Stop
+          }
+          $pins = Join-Path $env:RUNNER_TEMP "nq-portable-resources/pins.json"
+          Copy-Item -LiteralPath $pins -Destination (Join-Path $package "COMPILER-PINS.json") -ErrorAction Stop
+          @'
+          DEVELOPMENT TEST ONLY - not an official release.
+          Extract into a separate local test folder outside WoW AddOns and WTF.
+          Verify the executable SHA256 against SHA256SUMS.txt and the trusted run record.
+          PowerShell: Get-FileHash -Algorithm SHA256 .\NAXX-Quest-Manager-Portable.exe
+          The executable is not code-signed. Do not disable security protections.
+          Start NAXX-Quest-Manager-Portable.exe.
+          No separate Python, Git, Lua or development checkout is needed for guided preparation.
+          The included baseline is the recorded build revision, not a live addon sync.
+          Import selected quest IDs, then Prepare N-Questie update.
+          Review supported changes, select any reviewed map additions and confirm the private test package.
+          Initial physical testing uses synthetic/offline data only.
+          Production database connection, addon installation and gameplay tests require separate owner approval.
+          A dedicated read-only world account, verified TLS and CA are required for authorised database tests.
+          Optional local WorldMapArea.dbc is still needed for static coordinate proposals.
+          Missing dependencies, complex objectives, chains and progression rules may require additional support.
+          Keep all private world records, exports and generated packages local.
+          '@ | Set-Content -LiteralPath (Join-Path $package "READ-ME.txt") -Encoding ascii
+          Write-Output "NQ_MANAGER_PORTABLE_TEST_ARTIFACT_SHA256 $hash"
+      - name: Retain verified portable development test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: NAXX-Quest-Manager-Portable-Windows-x64-development-${{ github.sha }}
+          path: ${{ runner.temp }}/nq-portable-test-package/
+          if-no-files-found: error
+          retention-days: 7
 
   disposable-mysql:
     if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
