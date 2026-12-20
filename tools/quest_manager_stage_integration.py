@@ -7,7 +7,7 @@ from quest_manager_package import ROOTS, REQUIRED, build
 from quest_manager_editor import Drafts
 from quest_manager_master import save as save_master
 from quest_manager_approval import inspect, save as save_approval
-from quest_manager_stage import compile_review, prepare_guided
+from quest_manager_stage import compile_review, prepare_guided, compare_existing
 from quest_manager_test_bundle import verify, recover, STAGED, ROLLBACK, DATA, CORRECTION
 import zipfile
 from test_quest_manager_ordinary import fixture
@@ -46,7 +46,29 @@ def fixtures():
     return rows
 
 
+def comparison_fixture():
+    source={"LogTitle":"Fixture source","MinLevel":1,"QuestLevel":-1,"AllowableRaces":1,
+            "QuestSortID":9,"Flags":0,"StartItem":0}
+    source.update({f"RequiredNpcOrGo{i}":0 for i in range(1,5)})
+    source.update({f"RequiredItemId{i}":0 for i in range(1,7)})
+    source.update(RequiredNpcOrGo1=6,RequiredNpcOrGo2=-1721,RequiredItemId1=182)
+    row={"source":source,"addon":{"AllowableClasses":0,"SpecialFlags":0},
+         "relationships":{"starts":[{"type":"npc","id":197}],"ends":[{"type":"npc","id":197}]}}
+    fields=("197/-/-","197/-/-","6","1721","182","-","-","-","1","0","9","0","-","-","-","-","0","0","0","0")
+    result=compare_existing(row,"Fixture source",fields,"01ffff")
+    assert result["differences"]==[] and result["unavailable"]==[]
+    assert "Objective counts" in result["notCompared"]
+    changed=list(fields);changed[2]="257";changed[9]="-"
+    result=compare_existing(row,"Different",tuple(changed),"02ffff")
+    assert {d["field"] for d in result["differences"]}=={"Quest title","Minimum level","NPC objective IDs","Class mask"}
+    assert next(d for d in result["differences"] if d["field"]=="Class mask")["questie"]=="-"
+    row["relationships"]["ends"]=[]
+    result=compare_existing(row,"Fixture source",fields,"01ffff")
+    assert "NPC / gameobject finishers" in result["unavailable"]
+    print("NQ_MANAGER_EXISTING_COMPARISON_PASS matches differences unknowns signedLevels")
+
 def main(log):
+    comparison_fixture()
     log=Path(log).resolve();repo=Path.cwd()
     with tempfile.TemporaryDirectory(prefix="nq-receipt-fixture-") as directory:
         root=Path(directory);base=root/"Questie-335";base.mkdir()
@@ -75,7 +97,11 @@ def main(log):
         unsupported=fixture(920398,"npc")
         unsupported["source"]["Flags"]=1
         workspace,inputs,guided_preview=prepare_guided(rows+[existing,protected,missing,unsupported],repo=repo)
-        outcomes={entry["id"]:entry["status"] for entry in guided_preview.pop("guidedOutcomes")}
+        dispositions=guided_preview.pop("guidedOutcomes")
+        outcomes={entry["id"]:entry["status"] for entry in dispositions}
+        existing_result=next(entry for entry in dispositions if entry["id"]==1200)
+        assert existing_result["comparison"]["unavailable"] and not existing_result["comparison"]["differences"]
+        assert "Objective counts" in existing_result["comparison"]["notCompared"]
         assert outcomes=={**{qid:"New quest" for qid in IDS},1200:"Existing quest",66001:"Protected",920399:"Unavailable",920398:"Needs review"}
         receipt,master,package,evidence=map(Path,inputs)
         assert guided_preview["addedRecords"]==list(IDS) and not guided_preview["installationApproved"]
