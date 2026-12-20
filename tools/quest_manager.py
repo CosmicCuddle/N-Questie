@@ -762,7 +762,7 @@ class App:
         checkout,git_path,lua_path=self.guided_settings
         target=filedialog.asksaveasfilename(parent=self.root,defaultextension=test_bundle.SUFFIX,initialfile="N-Questie-update.nqtest.zip",filetypes=[("Private test bundle","*.nqtest.zip")])
         if not target: return
-        if not messagebox.askyesno("Prepare test update",f"Analyse and compile the {len(self.records)} imported quests? Technical intermediate files will be managed automatically. Existing or unsupported quests will be refused rather than overwritten. No installation or release approval.",parent=self.root): return
+        if not messagebox.askyesno("Prepare test update",f"Analyse and compile the {len(self.records)} imported quests? Technical intermediate files will be managed automatically. Existing, protected or unsupported quests will be listed separately and never silently overwritten. No installation or release approval.",parent=self.root): return
         import copy
         records=copy.deepcopy(self.records)
         def work():
@@ -819,6 +819,19 @@ class App:
     def confirm_marker_bundle(self,value):
         paths,checkout,git_path,lua_path,target,report=value[:6]
         workspace=value[6] if len(value)>6 else None
+        outcomes=report.get("guidedOutcomes")
+        if outcomes is not None:
+            lines=[f"{entry['id']} — {entry['title']} — {entry['status']}: {entry['reason']}" for entry in outcomes]
+            if not report["addedRecords"]:
+                messagebox.showinfo("No automatic update available",chr(10).join(lines),parent=self.root)
+                if workspace is not None: workspace.cleanup()
+                self.status.set("No eligible new quests. Existing and protected data unchanged.")
+                return
+            if not messagebox.askyesno("Review quest selection",chr(10).join(lines)+chr(10)*2+
+                "Continue with the new quests only? All other listed quests remain unchanged.",parent=self.root):
+                if workspace is not None: workspace.cleanup()
+                self.status.set("Update cancelled. No files changed.")
+                return
         # The compiler will independently recheck the exact receipt and every
         # selected proposal. This UI never grants native or install approval.
         candidates={}; conflicts=set(); blocked=set()
