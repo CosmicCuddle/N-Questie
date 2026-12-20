@@ -57,11 +57,11 @@ def main(log):
             with zipfile.ZipFile(bundle) as z:
                 for name in z.namelist():
                     if name.startswith(ROLLBACK):
-                        rel=name[len(ROLLBACK):];original=(Path.cwd()/rel).read_bytes()
-                        assert z.read(name)==original
+                        rel=name[len(ROLLBACK):];baseline_bytes=(Path.cwd()/rel).read_bytes()
+                        assert z.read(name)==baseline_bytes
                         staged=z.read(STAGED+rel)
-                        if rel==CORRECTION:assert staged.startswith(original) and len(staged)>len(original)
-                        else:assert staged==original
+                        if rel==CORRECTION:assert staged.startswith(baseline_bytes) and len(staged)>len(baseline_bytes)
+                        else:assert staged==baseline_bytes
             print("NQ_MANAGER_GUIDED_SOURCE_TITLE_BUNDLE_PASS changed=1 runtimeFiles=574")
         finally:workspace.cleanup()
 
