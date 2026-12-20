@@ -1046,7 +1046,7 @@ class App:
             for label,key in (("NPC","npcs"),("gameobject","objects"),("item","items")):
                 entries=sources.get(key,[])
                 if entries:
-                    details=[f"{p['id']}: {p['name']} — "+(f"area {p['zoneID']}, {len(p['points'])} static points" if key!="items" else f"{len(p['npcDrops'])} static NPC loot owners") for p in entries]
+                    details=[f"{p['id']}: {p['name']} — "+(f"area {p['zoneID']}, {len(p['points'])} static points" if key!="items" else f"{len(p['npcDrops'])} NPC and {len(p['objectDrops'])} gameobject loot owners") for p in entries]
                     summary+=chr(10)*2+f"Include new {label} sources:"+chr(10)+chr(10).join(details)
             if title_review:
                 summary+=chr(10)*2+"Include these database title changes:"+chr(10)+chr(10).join(
