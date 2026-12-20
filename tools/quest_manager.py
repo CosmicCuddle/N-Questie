@@ -913,6 +913,9 @@ class App:
             ttk.Label(dialog,text=report["guidedSetupWarning"],wraplength=800).pack(anchor="w",padx=12,pady=4)
         if report.get("guidedBundled"):
             ttk.Label(dialog,text="Included compiler and baseline verified. No external compiler setup required.",wraplength=800).pack(anchor="w",padx=12,pady=4)
+        objects=report.get("sourceProvisioning",{}).get("objects",[])
+        if objects:
+            ttk.Label(dialog,text=f"{len(objects)} missing gameobject sources will be included with new quests. Static coordinates only; native verification pending.",wraplength=800).pack(anchor="w",padx=12,pady=4)
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
         tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
         for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
@@ -1034,6 +1037,9 @@ class App:
             if len(selected)>100:
                 messagebox.showerror("Selection limit","Choose at most 100 marker entities.",parent=dialog);return
             summary=f"Compile {len(report['addedRecords'])} quests and {len(selected)} explicitly selected marker entities in a disposable checkout?"
+            objects=report.get("sourceProvisioning",{}).get("objects",[])
+            if objects:
+                summary+=chr(10)*2+"Include new gameobject sources:"+chr(10)+chr(10).join(f"{p['id']}: {p['name']} — area {p['zoneID']}, {len(p['points'])} static points" for p in objects)
             if title_review:
                 summary+=chr(10)*2+"Include these database title changes:"+chr(10)+chr(10).join(
                     f"{r['id']}: {r['operation']['expected']} → {r['operation']['replacement']}" for r in title_review["binding"]["proposal"]["records"])
