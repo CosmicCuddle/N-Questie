@@ -19,6 +19,7 @@ import quest_manager_master as master
 import quest_manager_ordinary as ordinary
 import quest_manager_package as review_package
 import quest_manager_approval as approval
+import quest_manager_stage as compiler_stage
 
 
 class App:
@@ -90,6 +91,10 @@ class App:
         self.verify_package_button.pack(side="left")
         self.approval_button = ttk.Button(ordinary_buttons, text="Confirm staging review", command=self.inspect_approval)
         self.approval_button.pack(side="left", padx=8)
+        compiler_buttons = ttk.Frame(panel)
+        compiler_buttons.pack(fill="x", pady=(0,8))
+        self.compiler_button = ttk.Button(compiler_buttons, text="Validate confirmed staging with compiler", command=self.compile_staging)
+        self.compiler_button.pack(side="left")
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -272,6 +277,7 @@ class App:
         self.package_button.configure(state="disabled")
         self.verify_package_button.configure(state="disabled")
         self.approval_button.configure(state="disabled")
+        self.compiler_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -554,6 +560,36 @@ class App:
         ttk.Button(actions,text="Confirm isolated staging only",command=confirm).pack(side="left")
         ttk.Button(actions,text="Cancel",command=window.destroy).pack(side="right")
 
+    def compile_staging(self):
+        if self.busy:
+            return
+        paths=[]
+        for title,pattern in (("Choose confirmed staging receipt","*.nqapproval.json"),
+                              ("Choose exact private master revision","*.nqmaster.json"),
+                              ("Choose exact review ZIP","*.nqreview.zip"),
+                              ("Choose matching M0 validation log","*.log *.txt")):
+            value=filedialog.askopenfilename(parent=self.root,title=title,filetypes=[("Required file",pattern)])
+            if not value: return
+            paths.append(value)
+        checkout=filedialog.askdirectory(parent=self.root,title="Select trusted N-Questie development Git checkout",mustexist=True)
+        if not checkout: return
+        import os
+        pattern="*.exe" if os.name=="nt" else "*"
+        git_path=filedialog.askopenfilename(parent=self.root,title="Select trusted Git executable",filetypes=[("Executable",pattern)])
+        if not git_path: return
+        lua_path=filedialog.askopenfilename(parent=self.root,title="Select trusted Lua 5.1 executable with bit32",filetypes=[("Executable",pattern)])
+        if not lua_path: return
+        if not messagebox.askyesno("Run isolated compiler?",
+                "Only use tools and source checkout you trust. The compiler runs locally from a disposable copy. It does not execute Lua from the archive, install or release an addon. Compiler validation is not native gameplay approval. Continue?",parent=self.root):
+            return
+        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=compiler_stage.SUFFIX,initialfile="staging.nqcompile.json",filetypes=[("Private compiler report","*.nqcompile.json")])
+        if not target: return
+        def work():
+            result=compiler_stage.save_report(target,*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
+            return f"Isolated compiler passed: {len(result['addedRecords'])} candidates; {result['existingRecords']} existing records preserved. No installation approval."
+        self.launch(work,folder_recovery=True)
+        self.status.set("Validating exact inputs and compiling disposable baseline and staged data. No live addon writes.")
+
     def backup_file(self):
         if self.busy:
             return
@@ -796,6 +832,7 @@ class App:
         self.package_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.verify_package_button.configure(state="disabled" if self.busy else "normal")
         self.approval_button.configure(state="disabled" if self.busy else "normal")
+        self.compiler_button.configure(state="disabled" if self.busy else "normal")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")

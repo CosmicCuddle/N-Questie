@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
+from contextlib import contextmanager
 import zipfile
 from quest_manager_addon_backup import plain, relative_name, MAX_FILE
 from quest_manager_approval import verify_receipt, archive_hash
@@ -38,19 +40,63 @@ def sha_file(path):
         raise ReviewError("Trusted source changed.")
     return hash_bytes(data)
 
-def git(repo,*args):
+def executable(name, selected=None):
+    path=Path(selected or shutil.which(name) or "")
+    if not path.is_absolute() or not path.is_file():
+        raise ReviewError(f"Trusted {name} executable required.")
+    if os.name=="nt" and path.suffix.lower()!=".exe":
+        raise ReviewError(f"Choose a trusted {name}.exe, not a script or batch file.")
+    return str(path.resolve())
+
+@contextmanager
+def external_environment():
+    # PyInstaller Windows bundles alter the DLL search path. Restore normal
+    # lookup while launching external tools, then restore our own setting.
+    # GUI allows only one compiler worker at a time.
+    if os.name=="nt" and getattr(sys,"frozen",False):
+        import ctypes
+        kernel=ctypes.windll.kernel32
+        if not kernel.SetDllDirectoryW(None):
+            raise ReviewError("Unable to prepare external compiler environment.")
+        try:
+            yield
+        finally:
+            kernel.SetDllDirectoryW(str(sys._MEIPASS))
+    else:
+        yield
+
+def external_options():
+    return {"creationflags":subprocess.CREATE_NO_WINDOW} if os.name=="nt" else {}
+
+def compiler_env():
+    env={k:v for k,v in os.environ.items() if not k.startswith(("NQ_","LUA_INIT"))}
+    env.update(NQ_VALIDATE_EXPECT_LEVEL_COUNT="58",NQ_STAGE3_PUBLIC_INDEX="1")
+    return env
+
+def preflight(lua,root):
     try:
-        return subprocess.check_output(["git","-C",str(repo),*args],stderr=subprocess.DEVNULL,timeout=20)
+        code="assert(_VERSION == 'Lua 5.1'); assert(require('bit32')); io.write('NQ_LUA51_READY')"
+        with external_environment():
+            result=subprocess.run([lua,"-e",code],cwd=root,env=compiler_env(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,**external_options())
+        if result.returncode or result.stdout!=b"NQ_LUA51_READY":
+            raise ReviewError("Lua 5.1 with working bit32 is required.")
+    except (OSError,subprocess.SubprocessError):
+        raise ReviewError("Trusted Lua 5.1/bit32 preflight failed.") from None
+
+def git(repo,*args,git_exe=None):
+    try:
+        with external_environment():
+            return subprocess.check_output([executable("git",git_exe),"-C",str(repo),*args],stderr=subprocess.DEVNULL,timeout=20,**external_options())
     except (OSError,subprocess.SubprocessError):
         raise ReviewError("Trusted Git checkout required.") from None
 
-def copy_trusted(repo,root,package,binding):
+def copy_trusted(repo,root,package,binding,git_exe=None):
     paths=sorted(ROOTS|REQUIRED|{"cli","tools/validation"})
-    if git(repo,"status","--porcelain","--untracked-files=all","--",*paths).strip():
+    if git(repo,"status","--porcelain","--untracked-files=all","--",*paths,git_exe=git_exe).strip():
         raise ReviewError("Trusted runtime and validator checkout must be clean.")
-    revision=git(repo,"rev-parse","HEAD").decode("ascii").strip()
+    revision=git(repo,"rev-parse","HEAD",git_exe=git_exe).decode("ascii").strip()
     if not re.fullmatch(r"[0-9a-f]{40}",revision): raise ReviewError("Invalid checkout revision.")
-    tracked=git(repo,"ls-files","-z","--",*paths).decode("utf-8").split(chr(0))
+    tracked=git(repo,"ls-files","-z","--",*paths,git_exe=git_exe).decode("utf-8").split(chr(0))
     runtime={p for p in tracked if p and (p in REQUIRED or p.split("/")[0] in ROOTS)}
     with zipfile.ZipFile(package) as z:
         manifest=json.loads(z.read(MANIFEST).decode("utf-8"),object_pairs_hook=_unique)
@@ -112,12 +158,12 @@ def diagnostic(plan):
         lines.append(f"        do local query=QuestieDB.{fn}; assert(query({eid},'name'), 'missing compiled source'); local list=query({eid},'{field}') or {{}}; print('NQ_MANAGER_STAGE_REL {kind} {eid} {field} '..(#list==0 and '-' or table.concat(list,','))) end")
     return chr(10).join(lines)
 
-def run_compile(root,log):
-    env={k:v for k,v in os.environ.items() if not k.startswith(("NQ_","LUA_INIT"))}
-    env.update(NQ_VALIDATE_EXPECT_LEVEL_COUNT="58",NQ_STAGE3_PUBLIC_INDEX="1")
+def run_compile(root,log,lua):
+    env=compiler_env()
     try:
         with log.open("wb") as stream:
-            result=subprocess.run(["lua","cli/validate-335.lua"],cwd=root,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=180)
+            with external_environment():
+                result=subprocess.run([lua,"cli/validate-335.lua"],cwd=root,env=env,stdout=stream,stderr=subprocess.STDOUT,timeout=180,**external_options())
         if result.returncode or log.stat().st_size>MAX_BYTES:
             raise ReviewError("Isolated compiler refused the selected batch. No active package created.")
         return projection(log)
@@ -146,8 +192,10 @@ def compare(base,staged,rows,plan):
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
-def compile_review(receipt,master,package,evidence,*,repo=None):
+def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None):
     repo=Path(repo or Path(__file__).resolve().parents[1]).resolve()
+    if any(p.casefold() in ("addons","wtf") for p in repo.parts): raise ReviewError("Choose a separate trusted development checkout.")
+    git_exe=executable("git",git_exe);lua_exe=executable("lua",lua_exe)
     binding=verify_receipt(receipt,master,package,evidence)
     doc,raw=load(master)
     if hash_bytes(raw)!=binding["masterFileSha256"]: raise ReviewError("Master changed.")
@@ -160,13 +208,14 @@ def compile_review(receipt,master,package,evidence,*,repo=None):
     if original[-1]!=binding["evidenceSha256"]: raise ReviewError("Selected evidence changed.")
     rows={r["id"]:convert(r)[0] for r in selected};plan=relation_plan(rows)
     with tempfile.TemporaryDirectory(prefix="nq-receipt-compile-") as directory:
-        root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding)
+        root=Path(directory);revision,expected=copy_trusted(repo,root,package,binding,git_exe)
+        preflight(lua_exe,root)
         original_data=(root/DATA).read_bytes()
         validator=(root/VALIDATOR).read_text(encoding="utf-8")
         anchor="        check(Q(1203, \"questLevel\") == 35 and Q(1203, \"requiredLevel\") == 30, \"compiled 1203 levels 30/35\")"
         script=replace_once(validator,anchor,diagnostic(plan)+chr(10)+anchor)
         (root/VALIDATOR).write_text(script,encoding="utf-8")
-        base=run_compile(root,root/"baseline.log")
+        base=run_compile(root,root/"baseline.log",lua_exe)
         if base[:4]!=original[:4]: raise ReviewError("Fresh compiled baseline differs from review evidence.")
         rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
         for kind,eid in sorted({(k,n) for k,n,_ in plan}):
@@ -185,7 +234,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None):
             "for id,row in pairs(candidates) do custom.quests[id]=row end","custom.revision=custom.revision+1","end",""])
         staged_bytes=original_data+addition.encode("ascii")
         (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
-        staged=run_compile(root,root/"staged.log")
+        staged=run_compile(root,root/"staged.log",lua_exe)
         compare(base,staged,rows,plan)
         for name,entry in expected.items():
             wanted=hash_bytes(staged_bytes) if name==DATA.as_posix() else entry["sha256"]
@@ -199,15 +248,21 @@ def compile_review(receipt,master,package,evidence,*,repo=None):
                 "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
                                "Overlapping established correction sources refused; no active addon retained."]}
 
+def save_report(target,receipt,master,package,evidence,*,repo=None,git_exe=None,lua_exe=None):
+    target=Path(target)
+    if target.exists() or not target.name.lower().endswith(SUFFIX) or any(p.casefold() in ("addons","wtf") for p in target.resolve().parts):
+        raise ReviewError("Choose a new offline .nqcompile.json report.")
+    report=compile_review(receipt,master,package,evidence,repo=repo,git_exe=git_exe,lua_exe=lua_exe)
+    publish(target,json_bytes(report))
+    return report
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("receipt","master","package","evidence","output"): parser.add_argument(name)
-    args=parser.parse_args();target=Path(args.output)
+    parser.add_argument("--checkout");parser.add_argument("--git-exe");parser.add_argument("--lua-exe")
+    args=parser.parse_args()
     try:
-        if target.exists() or not target.name.lower().endswith(SUFFIX) or any(p.casefold() in ("addons","wtf") for p in target.resolve().parts):
-            raise ReviewError("Choose a new offline .nqcompile.json report.")
-        report=compile_review(args.receipt,args.master,args.package,args.evidence)
-        publish(target,json_bytes(report))
+        save_report(args.output,args.receipt,args.master,args.package,args.evidence,repo=args.checkout,git_exe=args.git_exe,lua_exe=args.lua_exe)
         print("Isolated compiler report saved; no installation approval.")
     except (ReviewError,OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as exc:
         parser.exit(1,str(exc) if isinstance(exc,ReviewError) else "Isolated compilation refused.")

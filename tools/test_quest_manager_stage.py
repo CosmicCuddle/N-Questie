@@ -1,5 +1,8 @@
 import unittest
-from quest_manager_stage import compare, relation_plan, replace_once
+from quest_manager_stage import compare, relation_plan, replace_once, save_report, executable
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
 from quest_manager_editor import ReviewError
 
 class StageTests(unittest.TestCase):
@@ -21,3 +24,17 @@ class StageTests(unittest.TestCase):
         self.assertEqual(replace_once("abc","b","X"),"aXc")
         for text in ("ac","abbc"):
             with self.assertRaises(ReviewError): replace_once(text,"b","X")
+
+    def test_save_report_no_overwrite_and_failed_compile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"report.nqcompile.json"
+            with patch("quest_manager_stage.compile_review",side_effect=ReviewError("fixture failure")):
+                with self.assertRaises(ReviewError): save_report(path,"r","m","p","e")
+            self.assertFalse(path.exists())
+            with patch("quest_manager_stage.compile_review",return_value={"installationApproved":False}) as compiler:
+                save_report(path,"r","m","p","e",repo="trusted",git_exe="git",lua_exe="lua")
+                compiler.assert_called_once_with("r","m","p","e",repo="trusted",git_exe="git",lua_exe="lua")
+                with self.assertRaises(ReviewError): save_report(path,"r","m","p","e")
+            self.assertIn(b"false",path.read_bytes())
+    def test_missing_tool_refused(self):
+        with self.assertRaises(ReviewError): executable("lua","relative-missing-tool")
