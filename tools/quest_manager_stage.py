@@ -436,8 +436,40 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
         run_compile(compiler,evidence,lua_exe)
         names,hidden,structure,levels,_,_=projection(evidence)
         eligible,outcomes=classify_guided(records,names,hidden,structure,levels)
+        # A separate, explicitly confirmed title-only update keeps existing
+        # records and additions independent until a combined compiler exists.
+        from quest_manager_generate import lua_title
+        from quest_manager_master import entry as master_entry
+        from quest_manager_correction_review import prepare as prepare_titles, save as save_titles
+        from quest_manager_correction_stage import inspect as inspect_titles
+        title_rows=[];title_review=None
+        by_id={row["id"]:row for row in records}
+        for outcome in outcomes:
+            if outcome["status"]!="Existing quest": continue
+            if not any(d["field"]=="Quest title" for d in outcome["comparison"]["differences"]): continue
+            row=by_id[outcome["id"]]
+            try:
+                lua_title(outcome["title"]);lua_title(outcome["effectiveTitle"]);master_entry(row)
+            except ReviewError:
+                continue
+            title_rows.append(row)
+        if title_rows:
+            title_master=root/"titles.nqmaster.json";title_proposal=root/"titles.nqcorrection.json"
+            try:
+                save_master(title_master,title_rows,Drafts())
+                title_ids=[row["id"] for row in title_rows]
+                reason="Owner-selected database title comparison; isolated testing only."
+                review=prepare_titles(title_master,evidence,title_ids,mode="source-title",reason=reason)
+                save_titles(title_proposal,title_master,evidence,title_ids,mode="source-title",reason=reason,expected=review)
+                binding=inspect_titles(title_proposal,title_master,evidence,repo,git_exe)
+                if binding["checkout"]["revision"]!=revision or binding["checkout"]["files"]!=hashes:
+                    raise ReviewError("Trusted checkout changed during title review.")
+                title_review={"inputs":[str(title_proposal),str(title_master),str(evidence)],"binding":binding}
+            except ReviewError:
+                # A title proposal must not block independent supported additions.
+                title_review=None
         if not eligible:
-            return workspace,(),{"addedRecords":[],"guidedOutcomes":outcomes,"installationApproved":False}
+            return workspace,(),{"addedRecords":[],"guidedOutcomes":outcomes,"guidedTitleReview":title_review,"installationApproved":False}
         master_path=root/"review.nqmaster.json";package=root/"review.nqreview.zip";receipt=root/"review.nqapproval.json"
         save_master(master_path,eligible,Drafts())
         build_review(baseline,package,eligible,Drafts(),evidence)
@@ -448,6 +480,7 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
         inputs=(str(receipt),str(master_path),str(package),str(evidence))
         report=compile_review(*inputs,repo=repo,git_exe=git_exe,lua_exe=lua_exe)
         report["guidedOutcomes"]=outcomes
+        report["guidedTitleReview"]=title_review
         return workspace,inputs,report
     except BaseException:
         workspace.cleanup()
