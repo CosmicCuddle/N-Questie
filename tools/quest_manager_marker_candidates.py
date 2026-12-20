@@ -2,11 +2,15 @@
 Cached world zone/area fields can be stale. Native terrain and availability
 remain mandatory; neither a proposal nor a coordinate match is approval.
 """
+import hashlib
 import math
 import re
 from quest_manager_mapdata import OUTDOOR, SOURCE_BLOBS
-from quest_manager_draft_file import fingerprint
+from quest_manager_draft_file import _encode
 from quest_manager_review import MAX_ID
+
+def evidence_hash(value):
+    return hashlib.sha256(_encode(value)).hexdigest()
 
 def number(raw,key,maximum):
     value=raw.get(key)
@@ -46,7 +50,7 @@ def candidate(record,entity,spawn):
         px,py=math.floor(x*40.90),math.floor(y*40.90)
         if not (0<=px<=4095 and 0<=py<=4095) or (px,py)==(0,0): return None,"unsupported codec position"
         return {"guid":guid,"areaId":selected,"uiMapID":ui,"percentX":round(x,6),"percentY":round(y,6),
-                "codecX":px,"codecY":py,"rawSha256":fingerprint(raw),"dbcSha256":evidence["sha256"],
+                "codecX":px,"codecY":py,"rawSha256":evidence_hash(raw),"dbcSha256":evidence["sha256"],
                 "storedZoneId":zone,"storedAreaId":area,"status":"static proposal; native verification pending"},None
     except (KeyError,TypeError,ValueError,OverflowError,AttributeError): return None,"invalid source evidence"
 
@@ -65,6 +69,6 @@ def proposals(record,entity,client):
         if any((v["areaId"],v["codecX"],v["codecY"])==key for v in output):
             unresolved.append({"guid":value["guid"],"reason":"multiple source spawns share a proposed codec point"});continue
         output.append(value)
-    return {"status":"pending static marker review","expectedOldPointsSha256":fingerprint([list(p) for p in points]),
+    return {"status":"pending static marker review","expectedOldPointsSha256":evidence_hash([list(p) for p in points]),
             "expectedOldPoints":[list(p) for p in points],"proposedAppend":output,"unresolved":unresolved,
             "markerApproval":False,"nativeValidation":"pending"}

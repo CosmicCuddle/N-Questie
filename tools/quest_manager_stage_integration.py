@@ -11,6 +11,9 @@ from quest_manager_stage import compile_review
 from quest_manager_test_bundle import verify, recover, STAGED, ROLLBACK, DATA
 import zipfile
 from test_quest_manager_ordinary import fixture
+from test_quest_manager_coordinates import fixture as dbc_fixture
+from quest_manager_coordinates import attach
+from quest_manager_mapdata import OUTDOOR
 
 IDS=(920301,920302,920303)
 STARTERS=(197,823,2229)
@@ -49,7 +52,22 @@ def main(log):
         root=Path(directory);base=root/"Questie-335";base.mkdir()
         for name in REQUIRED: shutil.copy2(repo/name,base/name)
         for name in ROOTS: shutil.copytree(repo/name,base/name)
-        rows=fixtures();master=root/"test.nqmaster.json";package=root/"test.nqreview.zip";receipt=root/"test.nqapproval.json"
+        rows=fixtures()
+        # Invented position and DBC fixture, using actual client map geometry.
+        # This is not a real world spawn or an approved marker.
+        _,physical,width,height,left,top=OUTDOOR[1519]
+        dbc=root/"WorldMapArea.dbc"
+        dbc.write_bytes(dbc_fixture([(1,physical,1519,0,left,left-width,top,top-height,-1,0,0)]))
+        entity=next(e for e in rows[0]["dependencies"] if e["type"]=="npc" and e["id"]==197)
+        entity["spawns"]=[{"raw":{"guid":1,"id1":197,"id2":0,"id3":0,"map":physical,"zoneId":1519,"areaId":1519,
+                                 "phaseMask":1,"spawnMask":1,"position_x":top-height*.30,"position_y":left-width*.20,"position_z":15},
+                           "coordinateStatus":"unconverted","availability":"unverified"}]
+        rows[0]["issues"]=[]
+        for dep in rows[0]["dependencies"]:
+            for spawn in dep.get("spawns",[]):
+                spawn.setdefault("coordinateStatus","unverified")
+        attach([rows[0]],dbc)
+        master=root/"test.nqmaster.json";package=root/"test.nqreview.zip";receipt=root/"test.nqapproval.json"
         save_master(master,rows,Drafts());build(base,package,rows,Drafts(),log)
         binding=inspect(master,package,log);save_approval(receipt,master,package,log,confirmed_binding=binding)
         bundle=root/"fixture.nqtest.zip"
@@ -79,6 +97,11 @@ def main(log):
         assert any(e["type"]=="gameobject" and e["clientExists"] and e["compiledPoints"] for e in entities)
         assert any(e["type"]=="item" and e["id"]==182 and e["clientExists"] and e["clientDirectLootOwners"] for e in entities)
         assert any(e.get("status")=="marker review required" for e in entities)
+        marker=next(e["markerProposals"] for e in audit["records"][0]["entities"] if e["type"]=="npc" and e["id"]==197)
+        assert not marker["markerApproval"] and len(marker["proposedAppend"])==1
+        assert marker["proposedAppend"][0]["areaId"]==1519
+        assert marker["proposedAppend"][0]["percentX"]==20 and marker["proposedAppend"][0]["percentY"]==30
+        print("NQ_MANAGER_STATIC_MARKER_PROPOSAL_PASS synthetic=1 runtimeChanges=0")
         print("NQ_MANAGER_COMPILED_SOURCE_MARKER_REVIEW_PASS")
         print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
         assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
