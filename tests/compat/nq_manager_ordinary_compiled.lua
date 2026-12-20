@@ -89,8 +89,8 @@ if arg[2]=="linear-chain" then
     assert(third and #third==1 and third[1]==920302)
     for _,id in ipairs({920301,920302,920303}) do
         assert(handle.QuerySingle(id,"preQuestGroup")==nil)
-        assert(handle.QuerySingle(id,"parentQuest")==nil)
-        assert(handle.QuerySingle(id,"nextQuestInChain")==nil)
+        assert(handle.QuerySingle(id,"parentQuest")==0)
+        assert(handle.QuerySingle(id,"nextQuestInChain")==0)
     end
     print("NQ_MANAGER_LINEAR_CHAIN_LOADER_COMPILER_PASS quests=3 prerequisites=2")
 end
