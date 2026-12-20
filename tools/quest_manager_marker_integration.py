@@ -1,12 +1,14 @@
 """CI-only synthetic NPC/GO marker append through the actual full compiler."""
+import copy
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 from quest_manager_stage import projection, run_compile, executable, replace_once
 from quest_manager_package import ROOTS, REQUIRED
-from quest_manager_source_audit import diagnostic, read
-from quest_manager_marker_stage import prepare, generate, expected_points
+from quest_manager_source_audit import diagnostic, read, reconcile
+from quest_manager_marker_stage import select_reviewed, generate, expected_points
+from quest_manager_review import ReviewError
 from quest_manager_mapdata import OUTDOOR
 from quest_manager_coordinates import attach
 from test_quest_manager_coordinates import fixture as dbc_fixture
@@ -24,7 +26,7 @@ def main(log):
         script=replace_once(original_validator.decode("utf-8"),anchor,diagnostic(wanted)+chr(10)+anchor)
         (root/validator).write_text(script,encoding="utf-8")
         lua=executable("lua");base=run_compile(root,root/"base.log",lua);assert base[:4]==original[:4]
-        compiled=read(root/"base.log",wanted);plans=[]
+        compiled=read(root/"base.log",wanted);records=[]
         _,physical,width,height,left,top=OUTDOOR[1519]
         dbc=root/"WorldMapArea.dbc";dbc.write_bytes(dbc_fixture([(1,physical,1519,0,left,left-width,top,top-height,-1,0,0)]))
         for kind,eid in sorted(wanted):
@@ -34,8 +36,21 @@ def main(log):
             if kind=="npc": raw.update(id1=eid,id2=0,id3=0)
             else: raw["id"]=eid
             entity={"type":kind,"id":eid,"spawns":[{"raw":raw,"coordinateStatus":"unconverted","availability":"unverified"}]}
-            row={"status":"Review required","dependencies":[entity],"issues":[]};attach([row],dbc)
-            plans.append(prepare(row,entity,compiled[kind,eid]))
+            row={"id":len(records)+1,"status":"Review required","dependencies":[entity],"issues":[]};attach([row],dbc)
+            records.append(row)
+        review=reconcile(records,compiled)
+        selected=[{"kind":e["type"],"id":e["id"],"proposal":e["markerProposals"]}
+                  for row in review["records"] for e in row["entities"]]
+        # Exact evidence binding; identical shared references are coalesced.
+        plans=select_reviewed(records+[copy.deepcopy(records[0])],compiled,selected)
+        assert len(plans)==2
+        changed=copy.deepcopy(selected);changed[0]["proposal"]["expectedOldPointsSha256"]="0"*64
+        conflict=copy.deepcopy(records[0]);conflict["dependencies"][0]["spawns"][0]["raw"]["guid"]=2
+        for rows,selection in [(records,changed),(records+[conflict],selected),(records,selected+selected[:1]),(records[:1],selected)]:
+            try: select_reviewed(rows,compiled,selection)
+            except ReviewError: pass
+            else: raise AssertionError("Unsafe marker selection was accepted")
+        print("NQ_MANAGER_REVIEWED_MARKER_SELECTION_PASS selected=2 rejected=4")
         addition=[];rules=[]
         for plan in plans:
             kind,eid=plan["kind"],plan["id"];db="npcData" if kind=="npc" else "objectData";keys="npcKeys" if kind=="npc" else "objectKeys";field=7 if kind=="npc" else 4
