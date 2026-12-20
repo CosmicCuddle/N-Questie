@@ -13,6 +13,7 @@ from quest_manager_editor import Drafts, original, draft, SLOTS
 import quest_manager_draft_file as draft_file
 import quest_manager_generate as candidate_generator
 import quest_manager_correction_review as correction_review
+import quest_manager_correction_stage as correction_stage
 import quest_manager_backup as recovery
 import quest_manager_addon_backup as addon_backup
 import quest_manager_objective_review as objective_review
@@ -87,6 +88,8 @@ class App:
         self.objective_review_button.pack(side="left")
         self.correction_review_button = ttk.Button(draft_buttons,text="Correction proposals",command=self.review_correction)
         self.correction_review_button.pack(side="left",padx=8)
+        self.correction_compile_button = ttk.Button(draft_buttons,text="Validate title proposal",command=self.compile_correction)
+        self.correction_compile_button.pack(side="left")
         ordinary_buttons = ttk.Frame(panel)
         ordinary_buttons.pack(fill="x", pady=(0, 8))
         self.ordinary_button = ttk.Button(ordinary_buttons, text="Generate ordinary quest candidates", command=self.generate_ordinary, state="disabled")
@@ -363,7 +366,52 @@ class App:
         ttk.Button(buttons,text="Save review proposal only",command=confirm).pack(side="left")
         ttk.Button(buttons,text="Cancel",command=dialog.destroy).pack(side="right")
 
-    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False, correction_preview=False):
+    def compile_correction(self):
+        if self.busy: return
+        paths=[]
+        for title,pattern in (("Choose saved title proposal","*.nqcorrection.json"),("Choose matching private master","*.nqmaster.json"),("Choose matching M0 validation log","*.log *.txt")):
+            path=filedialog.askopenfilename(parent=self.root,title=title,filetypes=[("Required file",pattern)])
+            if not path: return
+            paths.append(path)
+        checkout=filedialog.askdirectory(parent=self.root,title="Choose trusted N-Questie development checkout",mustexist=True)
+        if not checkout: return
+        import os
+        pattern="*.exe" if os.name=="nt" else "*"
+        git_path=filedialog.askopenfilename(parent=self.root,title="Choose trusted Git executable",filetypes=[("Executable",pattern)])
+        if not git_path: return
+        lua_path=filedialog.askopenfilename(parent=self.root,title="Choose trusted Lua 5.1 executable with bit32",filetypes=[("Executable",pattern)])
+        if not lua_path: return
+        if not messagebox.askyesno("Trusted local tools?", "Only use a trusted development checkout and executables. No live addon or archive code will be executed.",parent=self.root): return
+        def work():
+            binding=correction_stage.inspect(*paths,checkout,git_path)
+            return paths,checkout,git_path,lua_path,binding
+        self.launch(work,correction_compile_preview=True)
+
+    def confirm_correction_compile(self,value):
+        paths,checkout,git_path,lua_path,binding=value
+        dialog=tk.Toplevel(self.root);dialog.title("Confirm isolated title compiler");dialog.geometry("800x580")
+        dialog.transient(self.root);dialog.grab_set()
+        ttk.Label(dialog,text="Only a private compiler report will be produced. This does not approve changes for installation.",wraplength=750).pack(padx=12,pady=8)
+        frame=ttk.Frame(dialog);frame.pack(fill="both",expand=True,padx=12,pady=8)
+        area=tk.Text(frame,wrap="word",font=("Segoe UI",12));scroll=ttk.Scrollbar(frame,command=area.yview)
+        area.configure(yscrollcommand=scroll.set);scroll.pack(side="right",fill="y");area.pack(fill="both",expand=True)
+        lines=["Trusted checkout:",binding["checkout"]["revision"],"Saved proposal SHA256:",binding["proposalSha256"],""]
+        for record in binding["proposal"]["records"]:
+            op=record["operation"];lines.extend([f"Quest {record['id']}",f"Expected: {op['expected']}",f"Proposed: {op['replacement']}",""])
+        area.insert("1.0",chr(10).join(lines));area.configure(state="disabled")
+        def confirm():
+            target=filedialog.asksaveasfilename(parent=dialog,defaultextension=correction_stage.SUFFIX,initialfile="title.nqcorrectioncompile.json",filetypes=[("Private compiler report","*.nqcorrectioncompile.json")])
+            if not target: return
+            dialog.destroy()
+            def work():
+                report=correction_stage.save_report(target,*paths,repo=checkout,confirmed_binding=binding,git_exe=git_path,lua_exe=lua_path)
+                return f"Isolated title compiler passed: {len(report['changedIds'])} selected titles. No installation approval."
+            self.launch(work,folder_recovery=True)
+        buttons=ttk.Frame(dialog);buttons.pack(fill="x",padx=12,pady=8)
+        ttk.Button(buttons,text="Compile isolated titles only",command=confirm).pack(side="left")
+        ttk.Button(buttons,text="Cancel",command=dialog.destroy).pack(side="right")
+
+    def launch(self, operation, folder_recovery=False, master_open=False, approval_preview=False, catalogue_preview=False, correction_preview=False, correction_compile_preview=False):
         self.busy = True
         self.edit.configure(state="disabled")
         self.save_drafts_button.configure(state="disabled")
@@ -371,6 +419,7 @@ class App:
         self.generate_button.configure(state="disabled")
         self.objective_review_button.configure(state="disabled")
         self.correction_review_button.configure(state="disabled")
+        self.correction_compile_button.configure(state="disabled")
         self.ordinary_button.configure(state="disabled")
         self.package_button.configure(state="disabled")
         self.verify_package_button.configure(state="disabled")
@@ -396,7 +445,7 @@ class App:
         def worker():
             try:
                 result = operation()
-                self.events.put(("correction_preview" if correction_preview else "catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
+                self.events.put(("correction_compile_preview" if correction_compile_preview else "correction_preview" if correction_preview else "catalogue_preview" if catalogue_preview else "approval_preview" if approval_preview else "master_open" if master_open else "folder_recovery" if folder_recovery else "ok", result))
             except ReviewError as error:
                 self.events.put(("error", str(error)))
             except Exception:
@@ -421,6 +470,9 @@ class App:
                 self.status.set(value)
             elif kind == "folder_recovery":
                 self.status.set(value)
+            elif kind == "correction_compile_preview":
+                self.status.set("Exact title proposal and checkout verified; confirm isolated staging.")
+                self.confirm_correction_compile(value)
             elif kind == "correction_preview":
                 self.status.set("Correction proposal prepared; no runtime change approved.")
                 self.show_correction(value)
@@ -983,6 +1035,7 @@ class App:
         self.generate_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.objective_review_button.configure(state="normal" if len(self.drafts) and not self.busy else "disabled")
         self.correction_review_button.configure(state="disabled" if self.busy else "normal")
+        self.correction_compile_button.configure(state="disabled" if self.busy else "normal")
         self.ordinary_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.package_button.configure(state="normal" if self.records and not self.busy and not len(self.drafts) else "disabled")
         self.verify_package_button.configure(state="disabled" if self.busy else "normal")
