@@ -7,8 +7,9 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import shutil
 import zipfile
-from quest_manager_addon_backup import plain, relative_name, MAX_FILE, MAX_FILES, MAX_TOTAL, REQUIRED
+from quest_manager_addon_backup import plain, relative_name, MAX_FILE, MAX_FILES, MAX_TOTAL, REQUIRED, inventory
 from quest_manager_draft_file import _unique
 from quest_manager_package import ROOTS, EXTENSIONS, json_bytes, hash_bytes
 from quest_manager_review import ReviewError
@@ -35,59 +36,69 @@ def runtime_name(name):
     if name not in REQUIRED and (len(path.parts)<2 or path.parts[0] not in ROOTS or path.suffix.lower() not in EXTENSIONS):
         raise ReviewError("Unsupported test bundle member.")
 
+def verified_open(z):
+    infos=z.infolist();found={};folded=set();total=0;directories={}
+    if not 1<=len(infos)<=2*MAX_FILES+3: raise ReviewError("Invalid bundle count.")
+    for info in infos:
+        name=info.filename;relative_name(name)
+        prefix=next((p for p in (STAGED,ROLLBACK) if name.startswith(p)),None)
+        if prefix: runtime_name(name[len(prefix):])
+        elif name not in (MANIFEST,REPORT,NOTICE): raise ReviewError("Unexpected bundle member.")
+        if name.casefold() in folded or info.is_dir() or info.flag_bits&1 or (info.external_attr>>16)&0o170000 not in (0,0o100000):
+            raise ReviewError("Duplicate, encrypted or nonregular member.")
+        parts=name.split("/")
+        for j in range(1,len(parts)):
+            directory="/".join(parts[:j]);key=directory.casefold()
+            if key in folded or (key in directories and directories[key]!=directory):
+                raise ReviewError("Conflicting or case-ambiguous bundle paths.")
+            directories[key]=directory
+        if name.casefold() in directories: raise ReviewError("Bundle file/directory collision.")
+        total+=info.file_size
+        if info.file_size>(MAX_FILE if prefix else MAX_META) or total>2*MAX_TOTAL+3*MAX_META:
+            raise ReviewError("Bundle exceeds supported size.")
+        found[name]=info;folded.add(name.casefold())
+    if not {MANIFEST,REPORT,NOTICE}.issubset(found): raise ReviewError("Missing bundle metadata.")
+    doc=json.loads(z.read(MANIFEST).decode("utf-8"),object_pairs_hook=_unique)
+    if not isinstance(doc,dict) or set(doc)!={"format","status","installationApproved","files"} or doc["format"]!=FORMAT or doc["status"]!="compiler-validated-test-only" or doc["installationApproved"] is not False or not isinstance(doc["files"],list):
+        raise ReviewError("Unsupported test bundle manifest.")
+    indexed={}
+    for row in doc["files"]:
+        if not isinstance(row,dict) or set(row)!={"path","size","sha256"}: raise ReviewError("Malformed bundle manifest.")
+        name=row["path"]
+        if not isinstance(name,str) or name==MANIFEST or name in indexed or name not in found or type(row["size"]) is not int or row["size"]!=found[name].file_size or not isinstance(row["sha256"],str) or not re.fullmatch(r"[0-9a-f]{64}",row["sha256"]):
+            raise ReviewError("Bundle manifest mismatch.")
+        indexed[name]=row
+    if set(indexed)!=set(found)-{MANIFEST}: raise ReviewError("Bundle inventory mismatch.")
+    for name,row in indexed.items():
+        digest=hashlib.sha256();count=0
+        with z.open(name) as stream:
+            for block in iter(lambda:stream.read(1024*1024),b""):
+                count+=len(block)
+                if count>row["size"]: raise ReviewError("Bundle member exceeds declared size.")
+                digest.update(block)
+        if count!=row["size"] or digest.hexdigest()!=row["sha256"]: raise ReviewError("Bundle integrity check failed.")
+    old={name[len(ROLLBACK):]:row for name,row in indexed.items() if name.startswith(ROLLBACK)}
+    new={name[len(STAGED):]:row for name,row in indexed.items() if name.startswith(STAGED)}
+    if len(old)>MAX_FILES or set(old)!=set(new) or not (REQUIRED|{DATA}).issubset(old) or not ROOTS.issubset({p.split("/")[0] for p in old}):
+        raise ReviewError("Incomplete or mismatched runtime inventories.")
+    if any(sum(r["size"] for r in collection.values())>MAX_TOTAL for collection in (old,new)): raise ReviewError("Runtime exceeds supported size.")
+    changed=[name for name in old if old[name]["sha256"]!=new[name]["sha256"]]
+    if changed!=[DATA]: raise ReviewError("Unexpected staged runtime changes.")
+    base=z.read(ROLLBACK+DATA);candidate=z.read(STAGED+DATA)
+    if not candidate.startswith(base) or len(candidate)<=len(base): raise ReviewError("Original custom data not preserved.")
+    report=json.loads(z.read(REPORT).decode("utf-8"),object_pairs_hook=_unique)
+    if not isinstance(report,dict) or report.get("format")!="naxx-quest-compile-report-v1" or report.get("compilerValidation")!="passed-isolated" or report.get("generationApproved") is not False or report.get("installationApproved") is not False or report.get("nativeValidation")!="pending" or report.get("stagedCustomDataSha256")!=new[DATA]["sha256"]:
+        raise ReviewError("Missing matching isolated compiler report.")
+    if report.get("baselineRuntimeSha256")!=hash_bytes(json_bytes({name:row["sha256"] for name,row in old.items()})):
+        raise ReviewError("Rollback reference differs from compiled baseline.")
+    return {"runtimeFiles":len(old),"changedFiles":changed,"installationApproved":False,"nativeValidation":"pending"},indexed
+
 def verify(path):
     """Check exact member inventory and staged/baseline relationship; no extraction."""
     try:
         if plain(Path(path)).st_size>2*MAX_TOTAL+32*1024*1024: raise ReviewError("Oversized test bundle.")
         with zipfile.ZipFile(path) as z:
-            infos=z.infolist();found={};folded=set();total=0
-            if not 1<=len(infos)<=2*MAX_FILES+3: raise ReviewError("Invalid bundle count.")
-            for info in infos:
-                name=info.filename;relative_name(name)
-                prefix=next((p for p in (STAGED,ROLLBACK) if name.startswith(p)),None)
-                if prefix: runtime_name(name[len(prefix):])
-                elif name not in (MANIFEST,REPORT,NOTICE): raise ReviewError("Unexpected bundle member.")
-                if name.casefold() in folded or info.is_dir() or info.flag_bits&1 or (info.external_attr>>16)&0o170000 not in (0,0o100000):
-                    raise ReviewError("Duplicate, encrypted or nonregular member.")
-                total+=info.file_size
-                if info.file_size>(MAX_FILE if prefix else MAX_META) or total>2*MAX_TOTAL+3*MAX_META:
-                    raise ReviewError("Bundle exceeds supported size.")
-                found[name]=info;folded.add(name.casefold())
-            if not {MANIFEST,REPORT,NOTICE}.issubset(found): raise ReviewError("Missing bundle metadata.")
-            doc=json.loads(z.read(MANIFEST).decode("utf-8"),object_pairs_hook=_unique)
-            if not isinstance(doc,dict) or set(doc)!={"format","status","installationApproved","files"} or doc["format"]!=FORMAT or doc["status"]!="compiler-validated-test-only" or doc["installationApproved"] is not False or not isinstance(doc["files"],list):
-                raise ReviewError("Unsupported test bundle manifest.")
-            indexed={}
-            for row in doc["files"]:
-                if not isinstance(row,dict) or set(row)!={"path","size","sha256"}: raise ReviewError("Malformed bundle manifest.")
-                name=row["path"]
-                if not isinstance(name,str) or name==MANIFEST or name in indexed or name not in found or type(row["size"]) is not int or row["size"]!=found[name].file_size or not isinstance(row["sha256"],str) or not re.fullmatch(r"[0-9a-f]{64}",row["sha256"]):
-                    raise ReviewError("Bundle manifest mismatch.")
-                indexed[name]=row
-            if set(indexed)!=set(found)-{MANIFEST}: raise ReviewError("Bundle inventory mismatch.")
-            for name,row in indexed.items():
-                digest=hashlib.sha256();count=0
-                with z.open(name) as stream:
-                    for block in iter(lambda:stream.read(1024*1024),b""):
-                        count+=len(block)
-                        if count>row["size"]: raise ReviewError("Bundle member exceeds declared size.")
-                        digest.update(block)
-                if count!=row["size"] or digest.hexdigest()!=row["sha256"]: raise ReviewError("Bundle integrity check failed.")
-            old={name[len(ROLLBACK):]:row for name,row in indexed.items() if name.startswith(ROLLBACK)}
-            new={name[len(STAGED):]:row for name,row in indexed.items() if name.startswith(STAGED)}
-            if set(old)!=set(new) or not (REQUIRED|{DATA}).issubset(old) or not ROOTS.issubset({p.split("/")[0] for p in old}):
-                raise ReviewError("Incomplete or mismatched runtime inventories.")
-            if any(sum(r["size"] for r in collection.values())>MAX_TOTAL for collection in (old,new)): raise ReviewError("Runtime exceeds supported size.")
-            changed=[name for name in old if old[name]["sha256"]!=new[name]["sha256"]]
-            if changed!=[DATA]: raise ReviewError("Unexpected staged runtime changes.")
-            base=z.read(ROLLBACK+DATA);candidate=z.read(STAGED+DATA)
-            if not candidate.startswith(base) or len(candidate)<=len(base): raise ReviewError("Original custom data not preserved.")
-            report=json.loads(z.read(REPORT).decode("utf-8"),object_pairs_hook=_unique)
-            if not isinstance(report,dict) or report.get("format")!="naxx-quest-compile-report-v1" or report.get("compilerValidation")!="passed-isolated" or report.get("generationApproved") is not False or report.get("installationApproved") is not False or report.get("nativeValidation")!="pending" or report.get("stagedCustomDataSha256")!=new[DATA]["sha256"]:
-                raise ReviewError("Missing matching isolated compiler report.")
-            if report.get("baselineRuntimeSha256")!=hash_bytes(json_bytes({name:row["sha256"] for name,row in old.items()})):
-                raise ReviewError("Rollback reference differs from compiled baseline.")
-            return {"runtimeFiles":len(old),"changedFiles":changed,"installationApproved":False,"nativeValidation":"pending"}
+            return verified_open(z)[0]
     except ReviewError: raise
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,NotImplementedError,zipfile.BadZipFile,RecursionError):
         raise ReviewError("Unable to verify private test bundle.") from None
@@ -134,3 +145,65 @@ def build(target,root,repo,expected,report):
         if tmp is not None:
             try: tmp.unlink(missing_ok=True)
             except OSError: pass
+
+def recover(path,destination,*,staged=False):
+    """Recover exactly one verified copy into a new offline wrapper directory.
+    The wrapper retains the compiler report and a clear test-only notice.
+    Never use ZipFile.extract, execute Lua, or replace existing files.
+    """
+    made=False
+    try:
+        source=Path(path);target=Path(destination)
+        if type(staged) is not bool: raise ReviewError("Choose one recovery copy.")
+        plain(target.parent,True)
+        # Reject links/reparse points along the chosen parent path as well.
+        for parent in target.absolute().parents: plain(parent,True)
+        target=target.resolve()
+        if target.exists() or target.is_symlink() or any(p.casefold() in ("addons","wtf") for p in target.parts):
+            raise ReviewError("Choose a new offline recovery folder outside AddOns and WTF.")
+        relative_name(target.name)
+        before=plain(source)
+        if before.st_size>2*MAX_TOTAL+32*1024*1024: raise ReviewError("Oversized test bundle.")
+        prefix=STAGED if staged else ROLLBACK
+        with source.open("rb") as stream,zipfile.ZipFile(stream) as z:
+            result,indexed=verified_open(z)
+            selected={name[len(prefix):]:row for name,row in indexed.items() if name.startswith(prefix)}
+            if len(selected)!=result["runtimeFiles"]: raise ReviewError("Incomplete selected recovery.")
+            target.mkdir();made=True
+            addon=target/"Questie-335";addon.mkdir()
+            for name,row in sorted(selected.items()):
+                runtime_name(name);out=addon/name;out.parent.mkdir(parents=True,exist_ok=True)
+                digest=hashlib.sha256();count=0
+                with z.open(prefix+name) as inp,out.open("xb") as handle:
+                    for block in iter(lambda:inp.read(1024*1024),b""):
+                        count+=len(block)
+                        if count>row["size"]: raise ReviewError("Recovery file exceeds expected size.")
+                        digest.update(block);handle.write(block)
+                    handle.flush();os.fsync(handle.fileno())
+                if count!=row["size"] or digest.hexdigest()!=row["sha256"]:
+                    raise ReviewError("Recovery file integrity check failed.")
+            if inventory(addon)!={name:row["size"] for name,row in selected.items()}:
+                raise ReviewError("Recovered runtime inventory differs.")
+            for name,row in selected.items():
+                with (addon/name).open("rb") as handle:
+                    digest=hashlib.sha256()
+                    for block in iter(lambda:handle.read(1024*1024),b""): digest.update(block)
+                if digest.hexdigest()!=row["sha256"]: raise ReviewError("Recovered file verification failed.")
+            report=z.read(REPORT)
+            if hash_bytes(report)!=indexed[REPORT]["sha256"]: raise ReviewError("Compiler report changed.")
+            after=plain(source)
+            if (before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino):
+                raise ReviewError("Bundle changed during recovery.")
+            notice=("OFFLINE RECOVERY COPY ONLY. NOT APPROVED FOR INSTALLATION OR RELEASE."+chr(10)+
+                    ("Recovered staged test data; native gameplay approval pending." if staged else "Recovered exact original baseline reference; not necessarily the currently installed addon.")+chr(10)+
+                    "Keep independent addon and SavedVariables backups."+chr(10)).encode("ascii")
+            metadata={"format":"naxx-quest-offline-recovery-v1","copy":"staged" if staged else "rollback-reference",
+                      "installationApproved":False,"files":[{"path":name,"size":row["size"],"sha256":row["sha256"]} for name,row in sorted(selected.items())]}
+            for name,data in ((REPORT,report),(NOTICE,notice),("recovery-manifest.json",json_bytes(metadata))):
+                with (target/name).open("xb") as handle:
+                    handle.write(data);handle.flush();os.fsync(handle.fileno())
+        return result
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,NotImplementedError,zipfile.BadZipFile,RecursionError,ReviewError) as error:
+        if made: shutil.rmtree(target,ignore_errors=True)
+        if isinstance(error,ReviewError): raise
+        raise ReviewError("Offline test bundle recovery failed; no existing files replaced.") from None

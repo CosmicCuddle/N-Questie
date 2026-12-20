@@ -3,7 +3,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
-from quest_manager_test_bundle import build,verify,STAGED,ROLLBACK,DATA,REPORT
+from quest_manager_test_bundle import build,verify,recover,STAGED,ROLLBACK,DATA,REPORT
 from quest_manager_package import ROOTS,REQUIRED,hash_bytes,json_bytes
 from quest_manager_review import ReviewError
 
@@ -45,3 +45,34 @@ class TestBundleTests(unittest.TestCase):
         with zipfile.ZipFile(self.target,"w") as z:
             for name,data in entries.items(): z.writestr(name,data)
         with self.assertRaises(ReviewError): verify(self.target)
+
+    def test_recover_both_copies_and_refuse_overwrite(self):
+        self.publish()
+        before=self.target.read_bytes()
+        for staged,source in ((False,self.old),(True,self.new)):
+            folder=self.root/("staged-recovery" if staged else "rollback-recovery")
+            recover(self.target,folder,staged=staged)
+            for name in self.expected:
+                self.assertEqual((folder/"Questie-335"/name).read_bytes(),(source/name).read_bytes())
+            self.assertTrue((folder/"recovery-manifest.json").is_file())
+            with self.assertRaises(ReviewError): recover(self.target,folder,staged=staged)
+        self.assertEqual(self.target.read_bytes(),before)
+    def test_refuse_live_path_and_corrupt_recovery(self):
+        self.publish()
+        parent=self.root/"AddOns";parent.mkdir()
+        with self.assertRaises(ReviewError): recover(self.target,parent/"new")
+        self.assertFalse((parent/"new").exists())
+        with zipfile.ZipFile(self.target) as z: entries={n:z.read(n) for n in z.namelist()}
+        entries[ROLLBACK+DATA]+=b"corrupted"
+        with zipfile.ZipFile(self.target,"w") as z:
+            for name,data in entries.items(): z.writestr(name,data)
+        folder=self.root/"refused"
+        with self.assertRaises(ReviewError): recover(self.target,folder)
+        self.assertFalse(folder.exists())
+    def test_failed_recovery_removes_only_new_folder(self):
+        self.publish()
+        folder=self.root/"failed"
+        with patch("quest_manager_test_bundle.os.fsync",side_effect=OSError("fixture")):
+            with self.assertRaises(ReviewError): recover(self.target,folder)
+        self.assertFalse(folder.exists())
+        self.assertTrue(self.target.is_file())

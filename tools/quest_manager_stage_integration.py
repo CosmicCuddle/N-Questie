@@ -8,7 +8,7 @@ from quest_manager_editor import Drafts
 from quest_manager_master import save as save_master
 from quest_manager_approval import inspect, save as save_approval
 from quest_manager_stage import compile_review
-from quest_manager_test_bundle import verify, STAGED, ROLLBACK, DATA
+from quest_manager_test_bundle import verify, recover, STAGED, ROLLBACK, DATA
 import zipfile
 from test_quest_manager_ordinary import fixture
 
@@ -63,6 +63,15 @@ def main(log):
                     assert z.read(ROLLBACK+name)==path.read_bytes()
                     if name!=DATA: assert z.read(STAGED+name)==path.read_bytes()
             assert z.read(STAGED+DATA).startswith(z.read(ROLLBACK+DATA))
+        for staged,prefix in ((False,ROLLBACK),(True,STAGED)):
+            destination=root/("recovered-test" if staged else "recovered-baseline")
+            recover(bundle,destination,staged=staged)
+            with zipfile.ZipFile(bundle) as z:
+                for path in base.rglob("*"):
+                    if path.is_file():
+                        name=path.relative_to(base).as_posix()
+                        assert (destination/"Questie-335"/name).read_bytes()==z.read(prefix+name)
+        print("NQ_MANAGER_TEST_BUNDLE_RECOVERY_PASS filesPerCopy=574 copies=2")
         print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
         assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
         assert report["addedRecords"]==list(IDS) and report["existingRecords"]==9164 and report["protectedHiddenIds"]==1433

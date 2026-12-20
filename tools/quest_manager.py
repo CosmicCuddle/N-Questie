@@ -100,6 +100,8 @@ class App:
         self.test_bundle_button.pack(side="left", padx=8)
         self.verify_test_button = ttk.Button(compiler_buttons, text="Verify test bundle", command=self.verify_test_bundle)
         self.verify_test_button.pack(side="left")
+        self.recover_test_button = ttk.Button(compiler_buttons, text="Recover test / rollback copy", command=self.recover_test_bundle)
+        self.recover_test_button.pack(side="left", padx=8)
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -285,6 +287,7 @@ class App:
         self.compiler_button.configure(state="disabled")
         self.test_bundle_button.configure(state="disabled")
         self.verify_test_button.configure(state="disabled")
+        self.recover_test_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -613,6 +616,31 @@ class App:
             return f"Test bundle integrity verified: {result['runtimeFiles']} files per copy, one intended changed file. Native testing and installation approval remain pending."
         self.launch(work,folder_recovery=True)
 
+    def recover_test_bundle(self):
+        if self.busy: return
+        path=filedialog.askopenfilename(parent=self.root,title="Choose trusted private test bundle",filetypes=[("Test bundle","*.nqtest.zip")])
+        if not path: return
+        choice=messagebox.askyesnocancel("Which offline copy?",
+                "Yes: recover the original rollback reference. No: recover the staged development test copy. Neither may be installed without approval.",parent=self.root)
+        if choice is None: return
+        parent=filedialog.askdirectory(parent=self.root,title="Choose existing offline recovery parent",mustexist=True)
+        if not parent: return
+        from pathlib import Path
+        name=simpledialog.askstring("New recovery folder","Enter a new folder name:",initialvalue="Questie-rollback-reference" if choice else "Questie-development-test",parent=self.root)
+        if not name: return
+        try:
+            addon_backup.relative_name(name)
+            if "/" in name: raise ReviewError("Use one new folder name.")
+        except ReviewError as error:
+            self.status.set(str(error));return
+        target=Path(parent)/name
+        if not messagebox.askyesno("Recover verified offline copy?",
+                "A new folder will be created. No existing files will be replaced. The archive is not an authenticated signature. Do not install or release this copy.",parent=self.root): return
+        def work():
+            result=test_bundle.recover(path,target,staged=not choice)
+            return f"Recovered {result['runtimeFiles']} verified files into a new offline folder. Installation not approved."
+        self.launch(work,folder_recovery=True)
+
     def backup_file(self):
         if self.busy:
             return
@@ -858,6 +886,7 @@ class App:
         self.compiler_button.configure(state="disabled" if self.busy else "normal")
         self.test_bundle_button.configure(state="disabled" if self.busy else "normal")
         self.verify_test_button.configure(state="disabled" if self.busy else "normal")
+        self.recover_test_button.configure(state="disabled" if self.busy else "normal")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
