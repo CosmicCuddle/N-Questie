@@ -74,6 +74,18 @@ def main(log):
         root=Path(directory);base=root/"Questie-335";base.mkdir()
         for name in REQUIRED: shutil.copy2(repo/name,base/name)
         for name in ROOTS: shutil.copytree(repo/name,base/name)
+        from quest_manager_baseline import create,verify as verify_baseline
+        from unittest.mock import patch
+        portable=root/"portable-baseline";pin=create(repo,portable)
+        assert len(verify_baseline(portable,pin)["runtime"])==574
+        # Git is required only to assemble the trusted build; no Git command
+        # may run during preparation or compilation from this pinned copy.
+        def portable_prepare(records):
+            with patch("quest_manager_stage.git",side_effect=AssertionError("Git used in portable preparation")):
+                return prepare_guided(records,repo=portable,baseline_sha=pin)
+        def portable_compile(*args,**kwargs):
+            with patch("quest_manager_stage.git",side_effect=AssertionError("Git used in portable compilation")):
+                return compile_review(*args,repo=portable,baseline_sha=pin,**kwargs)
         rows=fixtures()
         # Invented position and DBC fixture, using actual client map geometry.
         # This is not a real world spawn or an approved marker.
@@ -98,7 +110,7 @@ def main(log):
         unsupported["source"]["Flags"]=1
         from quest_manager_effective_integration import reviewed
         title_row=reviewed(6,"Synthetic combined database title")
-        workspace,inputs,guided_preview=prepare_guided(rows+[existing,protected,missing,unsupported,title_row],repo=repo)
+        workspace,inputs,guided_preview=portable_prepare(rows+[existing,protected,missing,unsupported,title_row])
         dispositions=guided_preview.pop("guidedOutcomes")
         title_review=guided_preview.pop("guidedTitleReview")
         assert title_review and title_review["binding"]["proposal"]["mode"]=="source-title"
@@ -112,7 +124,7 @@ def main(log):
         assert guided_preview["addedRecords"]==list(IDS) and not guided_preview["installationApproved"]
         assert all(path.is_file() and Path(workspace.name) in path.parents for path in (receipt,master,package,evidence))
         bundle=root/"fixture.nqtest.zip"
-        report=compile_review(receipt,master,package,evidence,repo=repo,bundle_target=bundle)
+        report=portable_compile(receipt,master,package,evidence,bundle_target=bundle)
         # Fresh compiler logs include timing diagnostics; their raw SHA256
         # values bind individual runs, not deterministic report equivalence.
         # Both runs independently validate complete baseline/staged projections.
@@ -162,11 +174,11 @@ def main(log):
         import copy
         unconfirmed=copy.deepcopy(title_review);unconfirmed["binding"]["proposal"]["records"][0]["operation"]["replacement"]="Changed after review"
         try:
-            compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle,title_review=unconfirmed)
+            portable_compile(receipt,master,package,evidence,marker_selection=selection,bundle_target=combined_bundle,title_review=unconfirmed)
         except ReviewError:pass
         else:raise AssertionError("Changed title review accepted")
         assert not combined_bundle.exists()
-        combined=compile_review(receipt,master,package,evidence,repo=repo,marker_selection=selection,bundle_target=combined_bundle,title_review=title_review)
+        combined=portable_compile(receipt,master,package,evidence,marker_selection=selection,bundle_target=combined_bundle,title_review=title_review)
         assert combined["titleStaging"]["changedIds"]==[6] and combined["titleStaging"]["binding"]==title_review["binding"]
         assert combined["titleStaging"]["stagedCorrectionSha256"]==combined["markerStaging"]["stagedCorrectionSha256"]
         assert combined["addedRecords"]==list(IDS) and combined["existingRecords"]==9164
@@ -180,6 +192,7 @@ def main(log):
         assert len(after["compiledPoints"])==len(marker["expectedOldPoints"])+1
         print("NQ_MANAGER_COMBINED_QUEST_MARKER_PASS added=3 markerEntities=1 existing=9164")
         print("NQ_MANAGER_COMBINED_TITLE_ADDITIONS_PASS added=3 titles=1 markers=1")
+        print("NQ_MANAGER_PINNED_BASELINE_NO_GIT_PASS runtimeFiles=574 added=3 titles=1 markers=1")
         combined_verified=verify(combined_bundle)
         assert combined_verified["runtimeFiles"]==574
         assert combined_verified["changedFiles"]==sorted([DATA,CORRECTION])
