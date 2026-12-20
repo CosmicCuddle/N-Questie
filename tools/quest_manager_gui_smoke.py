@@ -106,3 +106,26 @@ def exercise(app):
         assert not doc["records"][0]["approvedOverrides"]
         assert first.read_bytes() == first_bytes
         assert (folder / (second.name + ".previous.nqmaster.json")).read_bytes() == first_bytes
+        # Actual packaged GUI routing; external compiler execution is
+        # exercised separately by the real Linux M0 integration.
+        from quest_manager_editor import ReviewError
+        report_path=folder/"compiler.nqcompile.json"
+        inputs=[str(folder/name) for name in ("staging.nqapproval.json","master.nqmaster.json","review.nqreview.zip","evidence.log","git.exe","lua.exe")]
+        def invoke_compiler():
+            with (patch("tkinter.filedialog.askopenfilename",side_effect=inputs),
+                  patch("tkinter.filedialog.askdirectory",return_value=str(folder)),
+                  patch("tkinter.filedialog.asksaveasfilename",return_value=str(report_path)),
+                  patch("tkinter.messagebox.askyesno",return_value=True)):
+                app.compiler_button.invoke()
+                await_review(app)
+        with patch("quest_manager_stage.save_report",side_effect=ReviewError("Synthetic compiler refusal")) as runner:
+            invoke_compiler()
+            runner.assert_called_once_with(str(report_path),*inputs[:4],repo=str(folder),git_exe=inputs[4],lua_exe=inputs[5])
+        assert app.status.get()=="Synthetic compiler refusal"
+        assert not report_path.exists() and app.records[0]==row and len(app.drafts)==1
+        with patch("quest_manager_stage.save_report",return_value={"addedRecords":[920301],"existingRecords":9164}) as runner:
+            invoke_compiler()
+            runner.assert_called_once()
+        assert "No installation approval" in app.status.get()
+        assert app.records[0]==row and len(app.drafts)==1
+        assert str(app.compiler_button.cget("state"))=="normal"
