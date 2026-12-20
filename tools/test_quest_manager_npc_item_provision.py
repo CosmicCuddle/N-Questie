@@ -141,6 +141,32 @@ class ProvisionTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             prepare([broken],self.rows,self.compiled)
 
+    def test_generated_sources_actual_loader_compiler(self):
+        import shutil
+        import subprocess
+        if not shutil.which("lua5.1"):self.skipTest("Lua 5.1 available in Linux overlay CI")
+        row=copy.deepcopy(self.row)
+        obj=930005
+        row["dependencies"].append({"type":"gameobject","id":obj,
+            "template":{"entry":obj,"type":3,"Data1":42},"spawns":[]})
+        link=copy.deepcopy(row["lootEvidence"][0]["candidates"][0])
+        link["owner"]={"type":"gameobject","id":obj}
+        link["lootTemplate"]=42
+        leaf={**link["path"][0]["row"],"Entry":43}
+        root={**leaf,"Entry":42,"Item":0,"Reference":43,"QuestRequired":0}
+        link["path"]=[{"table":"gameobject_loot_template","row":root},
+                      {"table":"reference_loot_template","row":leaf}]
+        row["lootEvidence"][0]["candidates"].append(link)
+        npcs,items=prepare([row],self.rows,{**self.compiled,("gameobject",obj):{"exists":True}})
+        target=Path(self.tmp.name)/"synthetic-source.lua"
+        target.write_text(
+            'NQuestieCustomQuestData={revision=1,sources={npcs={},objects={},items={}},quests={'
+            '[930004]={name="Synthetic source quest",requiredLevel=10,questLevel=12,zoneOrSort=1519,'
+            'requiredRaces=0,requiredClasses=0,questFlags=0,specialFlags=0,'
+            'startedByNpcs={930001},finishedByNpcs={930001},itemObjectives={930002}}}}'
+            +generate(npcs,items),encoding="ascii")
+        subprocess.run(["lua5.1","tests/compat/nq_manager_source_compiled.lua",str(target)],check=True,timeout=30)
+
     def test_conflicting_shared_source_refused(self):
         second=copy.deepcopy(self.row);second["id"]=QUEST+1
         second["dependencies"][0]["template"]["name"]="Conflicting synthetic guide"
