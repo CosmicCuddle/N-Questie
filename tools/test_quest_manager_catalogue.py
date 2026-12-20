@@ -27,5 +27,16 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(report["records"][0]["fields"],["quest_template.LogTitle"])
         self.assertFalse(report["records"][1]["selectable"])
         self.assertFalse(report["generationApproved"])
+    def test_multiple_pages_and_addon_change(self):
+        from unittest.mock import patch
+        rows=[self.rows[0]["source"],self.rows[1]["source"]]
+        def query(sql,params):
+            if "quest_template_addon" in sql:
+                return [dict(self.rows[0]["addon"],NextQuestID=5)] if params==(920301,) else [self.rows[1]["addon"]]
+            return [r for r in rows if int(r["ID"])>params[0]][:1]
+        with patch("quest_manager_catalogue.PAGE",1):
+            report=scan(query,self.master,self.log)
+        self.assertEqual(report["counts"]["reviewedUnchanged"],1)
+        self.assertEqual(report["records"][0]["fields"],["quest_template_addon.NextQuestID"])
     def test_nonincreasing_page_refused(self):
         with self.assertRaises(ReviewError): scan(lambda *_:[self.rows[0]["source"],self.rows[0]["source"]],self.master,self.log)

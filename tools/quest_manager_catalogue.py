@@ -48,6 +48,8 @@ def scan(query,master_path,evidence_path):
             title=row["LogTitle"] or ""
             if q in known:
                 previous=known[q]["sourceReview"];old=previous["source"];old_addon=previous.get("addon");new_addon=addons.get(q)
+                if not set(QUEST_FIELDS).issubset(old) or (old_addon is not None and not set(ADDON_FIELDS).issubset(old_addon)):
+                    results.append({"id":q,"title":title,"status":"Prior source fields incomplete; re-review required","fields":[],"selectable":True});counts["changed"]+=1;continue
                 changed=[f"quest_template.{k}" for k in QUEST_FIELDS if row[k]!=(None if old.get(k) is None else str(old[k]))]
                 if (old_addon is None)!=(new_addon is None): changed.append("quest_template_addon.row presence")
                 elif old_addon is not None:

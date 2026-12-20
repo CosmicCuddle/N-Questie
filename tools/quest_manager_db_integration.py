@@ -1,5 +1,7 @@
 """CI-only synthetic world fixture. Never point this script at a live server."""
 import os
+import copy
+import tempfile
 import socket
 import struct
 import subprocess
@@ -54,6 +56,10 @@ def sql_fixture():
     linked.update(ID=2002,LogTitle="Synthetic linked quest",LogDescription="Not live gameplay",MinLevel=12,QuestLevel=13)
     values=",".join("'"+str(linked[f])+"'" if f in ("LogTitle","LogDescription") else str(linked[f]) for f in QUEST_FIELDS)
     out.append("INSERT INTO quest_template VALUES ("+values+");")
+    for qid in (2004,66001):
+        linked["ID"]=qid
+        values=",".join("'"+str(linked[f])+"'" if f in ("LogTitle","LogDescription") else str(linked[f]) for f in QUEST_FIELDS)
+        out.append("INSERT INTO quest_template VALUES ("+values+");")
     table("quest_template_addon", ADDON_FIELDS + ("BreadcrumbForQuestId",), {"ID": 2001, "NextQuestID": 2002})
     out.append("INSERT INTO quest_template_addon VALUES (2002,0,0,-2001,0,0,0,0,0),(2003,0,0,0,0,0,0,0,2002),(66001,0,0,2002,999,0,0,0,0);")
     for name in LINKS:
@@ -164,6 +170,21 @@ def main():
     require(chain[2]["status"]=="Unverified" and chain[-1]["status"]=="Excluded","Missing/protected linked row mishandled")
     require(any(e["field"]=="BreadcrumbForQuestId" and e["sourceQuest"]==2003 for e in chain[1]["chainEvidence"]["links"]),"Breadcrumb evidence missing")
     print("NQ_MANAGER_REAL_CHAIN_DISCOVERY_PASS")
+    from quest_manager_master import save as save_master
+    from quest_manager_editor import Drafts
+    from test_quest_manager_effective_titles import fixture_log
+    with tempfile.TemporaryDirectory() as directory:
+        root=Path(directory);master=root/"scan.nqmaster.json";log=root/"m0.log"
+        prior=copy.deepcopy(rows[0]);prior["source"]["LogTitle"]="Earlier synthetic title";prior["name"]="Earlier synthetic title"
+        save_master(master,[prior],Drafts())
+        log.write_text(fixture_log(),encoding="utf-8")
+        before=master.read_bytes()
+        catalogue=read_world(profile,[],catalogue_inputs=(master,log))
+        require(catalogue["observed"]==4 and catalogue["counts"]["protected"]==1 and catalogue["counts"]["compiledUnreviewed"]==1,"Catalogue counts mismatch")
+        require([r["id"] for r in catalogue["records"]]==[2001,2004],"Catalogue candidate IDs mismatch")
+        require(catalogue["records"][0]["fields"]==["quest_template.LogTitle"] and catalogue["counts"]["changed"]==1 and catalogue["counts"]["newCandidates"]==1,"Catalogue change detection failed")
+        require(master.read_bytes()==before and not catalogue["generationApproved"],"Catalogue changed private master or approved data")
+    print("NQ_MANAGER_REAL_CATALOGUE_SCAN_PASS")
     print("NQ_MANAGER_REAL_TLS_READ_PASS")
     rejected(lambda: read_world(replace(profile, host="127.0.0.1"), [2001]), "connect")
     print("NQ_MANAGER_WRONG_HOST_REJECT_PASS")
