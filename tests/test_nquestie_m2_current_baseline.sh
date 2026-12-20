@@ -75,9 +75,42 @@ if run NQ_V2_VERIFY_IN="$T/tamper/v2.lua" >"$T/tamper.out" 2>"$T/tamper.err"; th
 fi
 grep -q 'V2 VERIFY FAILED' "$T/tamper.err"
 grep -q 'differ' "$T/tamper.err"
-# Observe modern objective aggregate counts, not automatically accept a new
-# historical pin. Review differences separately against approved changes.
-"$LUA" tests/check_m2_v2_export_file.lua counts "$T/a/v2.lua"
+# Supplemental fresh-branch pin only. The historical 9159-record tests
+# remain unchanged. Observed twice on exact 48041a7 and 68cd22b:
+# five additional supported quests; all legacy unsupported reason counts,
+# reputation, extra references and duplicate occurrence totals unchanged.
+# Evidence: Actions jobs 156224595248 and 156227081027.
+cat >"$T/expected-counts" <<'COUNTS'
+duplicates=10
+extraEntries=730
+idx0=696
+idxPast=5
+item=0
+killCreditFirst=16
+monster=466
+object=335
+questCount=9164
+quests=9164
+refs=801
+reputation=181
+reputationZero=22
+sorted=1
+spawnOnly=78
+supported=8406
+unsupported=758
+reason.DUPLICATE_CREATURE=7
+reason.DUPLICATE_OBJECT=1
+reason.EXTRA_CREATURE_REF=359
+reason.EXTRA_OBJECT_REF=243
+reason.KILLCREDIT_FIRST_REORDER=16
+reason.REPUTATION_OBJECTIVE=181
+COUNTS
+for dir in a b; do
+    "$LUA" tests/check_m2_v2_export_file.lua counts "$T/$dir/v2.lua" >"$T/$dir.counts"
+    diff -u "$T/expected-counts" "$T/$dir.counts"
+done
+cat "$T/a.counts"
+echo "NQ_CURRENT_M2_OBJECTIVE_AGGREGATES_PASS supported=8406 unsupported=758 refs=801"
 snapshot >"$T/after"
 cmp "$T/before" "$T/after"
 test -z "$(find "$T/home" "$T/tmp" -mindepth 1 -print -quit)"
