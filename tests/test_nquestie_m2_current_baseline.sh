@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 LUA="${LUA:-lua5.1}"
 T="$(mktemp -d)"
 chmod 700 "$T"
-trap 'rm -rf -- "$T"' EXIT
+trap 'code=$?; if [ "$code" -ne 0 ]; then echo "Current-baseline M2 diagnostic failed (exit $code)" >&2; for log in "$T"/*.err; do [ ! -f "$log" ] || { echo "=== $(basename "$log") ===" >&2; tail -n 15 "$log" >&2; }; done; fi; rm -rf -- "$T"; exit "$code"' EXIT
 test -z "$(git status --porcelain --untracked-files=all)"
 mkdir -m 700 "$T/home" "$T/tmp" "$T/a" "$T/b" "$T/coverage" "$T/tamper"
 snapshot() {
