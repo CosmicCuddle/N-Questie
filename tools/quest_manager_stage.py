@@ -286,7 +286,71 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         return result
 
 
-def classify_guided(records,names,hidden):
+def compare_existing(row,title,fields,levels):
+    """Compare observable source fields to the compiled structural index.
+
+    The index lacks objective counts, full condition/script semantics and
+    map/loot evidence. A matching projection never means full equivalence.
+    Preserve order; a nil compiled scalar is not guessed to mean zero.
+    """
+    from quest_manager_review import MAX_ID
+    differences=[];unavailable=[]
+    source=row.get("source") or {};addon=row.get("addon") or {}
+    def check(label,actual,expected):
+        if expected is None:
+            unavailable.append(label)
+        elif actual!=expected:
+            differences.append({"field":label,"questie":actual,"world":expected})
+    def number(record,key,lo,hi):
+        value=record.get(key)
+        if type(value) is str and re.fullmatch(r"-?[0-9]{1,10}",value): value=int(value)
+        return value if type(value) is int and lo<=value<=hi else None
+    def scalar(record,key,lo,hi):
+        value=number(record,key,lo,hi)
+        return str(value) if value is not None else None
+    def objective_ids(kind):
+        values=[]
+        for index in range(1,7 if kind=="item" else 5):
+            key=("RequiredItemId" if kind=="item" else "RequiredNpcOrGo")+str(index)
+            eid=number(source,key,-MAX_ID if kind!="item" else 0,MAX_ID)
+            if eid is None:return None
+            if (kind=="item" and eid>0) or (kind=="npc" and eid>0) or (kind=="gameobject" and eid<0):
+                values.append(str(abs(eid)))
+        return ",".join(values) or "-"
+    def links(direction):
+        # Source review marks unobserved tables explicitly; absence is not
+        # evidence of an empty group. Item starters are outside this comparison.
+        if not isinstance(row.get("relationships"),dict) or not row["relationships"].get(direction):
+            return None
+        observed=row["relationships"][direction]
+        if any(e.get("type") not in ("npc","gameobject") or type(e.get("id")) is not int or not 1<=e["id"]<=MAX_ID for e in observed):
+            return None
+        return "/".join(",".join(str(e["id"]) for e in observed if e["type"]==kind) or "-" for kind in ("npc","gameobject"))
+    check("Quest title",title,source.get("LogTitle"))
+    if fields is None or levels is None:
+        unavailable.append("Compiled structural and level evidence")
+    else:
+        required=int(levels[:2],16);quest=int(levels[2:],16)
+        if quest>=32768:quest-=65536
+        check("Minimum level",required,number(source,"MinLevel",0,255))
+        check("Quest level",quest,number(source,"QuestLevel",-32768,32767))
+        for index,label,direction in ((0,"NPC / gameobject starters","starts"),(1,"NPC / gameobject finishers","ends")):
+            check(label,"/".join(fields[index].split("/")[:2]),links(direction))
+        for index,kind,label in ((2,"npc","NPC objective IDs"),(3,"gameobject","Gameobject objective IDs"),(4,"item","Item objective IDs")):
+            check(label,fields[index],objective_ids(kind))
+        for index,label,record,key,lo,hi in (
+            (8,"Race mask",source,"AllowableRaces",0,4294967295),
+            (9,"Class mask",addon,"AllowableClasses",0,4294967295),
+            (10,"Zone or quest sort",source,"QuestSortID",-32768,32767),
+            (11,"Source item",source,"StartItem",0,MAX_ID),
+            (16,"Quest flags",source,"Flags",0,4294967295),
+            (17,"Special flags",addon,"SpecialFlags",0,4294967295)):
+            check(label,fields[index],scalar(record,key,lo,hi))
+    return {"differences":differences,"unavailable":unavailable,
+            "scope":"Observed structural fields only; differences are review candidates, not automatic errors.",
+            "notCompared":"Objective counts, chain semantics, conditions, scripted credit, loot, maps, localisation and live progression remain unverified."}
+
+def classify_guided(records,names,hidden,structure=None,levels=None):
     """Every imported ID gets a disposition. Existing/uncertain is not unchanged."""
     from quest_manager_ordinary import PROTECTED
     from quest_manager_review import EXCLUDED,MAX_ID
@@ -304,8 +368,10 @@ def classify_guided(records,names,hidden):
         elif row.get("status")!="Review required":
             result.update(status="Unavailable",reason="Source record not verified; no change.")
         elif qid in names:
-            result.update(status="Existing quest",effectiveTitle=names[qid],
-                          reason="Already present in compiled Questie; compare source and existing fields before correction.")
+            comparison=compare_existing(row,names[qid],(structure or {}).get(qid),(levels or {}).get(qid))
+            count=len(comparison["differences"]);unknown=len(comparison["unavailable"])
+            result.update(status="Existing quest",effectiveTitle=names[qid],comparison=comparison,
+                          reason=f"{count} observed field difference(s); {unknown} unavailable comparison field(s). Existing record preserved.")
         else:
             try:
                 convert(row)
@@ -368,8 +434,8 @@ def prepare_guided(records, *, repo, git_exe=None, lua_exe=None):
         preflight(lua_exe,compiler)
         evidence=root/"baseline.log"
         run_compile(compiler,evidence,lua_exe)
-        names,hidden,*_=projection(evidence)
-        eligible,outcomes=classify_guided(records,names,hidden)
+        names,hidden,structure,levels,_,_=projection(evidence)
+        eligible,outcomes=classify_guided(records,names,hidden,structure,levels)
         if not eligible:
             return workspace,(),{"addedRecords":[],"guidedOutcomes":outcomes,"installationApproved":False}
         master_path=root/"review.nqmaster.json";package=root/"review.nqreview.zip";receipt=root/"review.nqapproval.json"
