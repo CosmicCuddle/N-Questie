@@ -100,7 +100,21 @@ def main(log):
         for dep in rows[0]["dependencies"]:
             for spawn in dep.get("spawns",[]):
                 spawn.setdefault("coordinateStatus","unverified")
-        attach([rows[0]],dbc)
+        # Separate synthetic absent source, used both as objective and finisher.
+        new_object=920311
+        objrow=rows[2]
+        objrow["source"]["RequiredNpcOrGo2"]=-new_object
+        objrow["relationships"]["ends"]=[{"type":"gameobject","id":new_object}]
+        objrow["dependencies"]=[e for e in objrow["dependencies"] if e["id"]!=1722 or e["type"]!="gameobject"]
+        objrow["dependencies"].append({"type":"gameobject","id":new_object,
+            "template":{"entry":new_object,"name":"Synthetic missing object","type":10},
+            "spawns":[{"raw":{"guid":920311,"id":new_object,"map":physical,"zoneId":1519,"areaId":1519,
+                "phaseMask":1,"spawnMask":1,"position_x":top-height*.40,"position_y":left-width*.60,"position_z":15},
+                "coordinateStatus":"unconverted","availability":"unverified"}]})
+        objrow["issues"]=[]
+        for dep in objrow["dependencies"]:
+            for spawn in dep.get("spawns",[]):spawn.setdefault("coordinateStatus","unverified")
+        attach([rows[0],objrow],dbc)
         # Mixed batch: preserve every requested disposition, but compile only
         # supported new IDs after the GUI explicitly confirms that subset.
         existing={"id":1200,"status":"Review required","name":"Existing synthetic source"}
@@ -136,6 +150,11 @@ def main(log):
         assert {k:v for k,v in guided_preview.items() if k not in log_hashes}=={
             k:v for k,v in report.items() if k not in log_hashes}
         print("NQ_MANAGER_GUIDED_PREPARATION_PASS internalFiles=4 quests=3")
+        provisioned=report["sourceProvisioning"]["objects"]
+        assert len(provisioned)==1 and provisioned[0]["id"]==new_object and provisioned[0]["name"]=="Synthetic missing object"
+        assert provisioned[0]["zoneID"]==1519 and len(provisioned[0]["points"])==1
+        assert not report["sourceProvisioning"]["installationApproved"]
+        print("NQ_MANAGER_MISSING_GAMEOBJECT_PROVISION_PASS objectives=1 finishers=1 objects=1")
         verified=verify(bundle)
         assert verified["runtimeFiles"]==574 and verified["changedFiles"]==[DATA] and not verified["installationApproved"]
         with zipfile.ZipFile(bundle) as z:
@@ -179,6 +198,7 @@ def main(log):
         else:raise AssertionError("Changed title review accepted")
         assert not combined_bundle.exists()
         combined=portable_compile(receipt,master,package,evidence,marker_selection=selection,bundle_target=combined_bundle,title_review=title_review)
+        assert combined["sourceProvisioning"]==report["sourceProvisioning"]
         assert combined["titleStaging"]["changedIds"]==[6] and combined["titleStaging"]["binding"]==title_review["binding"]
         assert combined["titleStaging"]["stagedCorrectionSha256"]==combined["markerStaging"]["stagedCorrectionSha256"]
         assert combined["addedRecords"]==list(IDS) and combined["existingRecords"]==9164
