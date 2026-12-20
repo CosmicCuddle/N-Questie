@@ -139,6 +139,50 @@ def linked_ids(records):
     return linked
 
 
+def linked_components(records):
+    """Partition observed links without interpreting them as prerequisites.
+
+    Unsupported or incomplete relationships still connect their selected
+    endpoints. Only the complete component may proceed to chain validation.
+    """
+    linked=linked_ids(records)
+    adjacent={qid:set() for qid in linked}
+    def connect(a,b):
+        if type(a) is int and type(b) is int and a in adjacent and b in adjacent:
+            adjacent[a].add(b);adjacent[b].add(a)
+    for row in records:
+        qid=row["id"]
+        if qid not in linked:continue
+        for source,fields in ((row.get("addon"),("PrevQuestID","NextQuestID")),
+                              (row.get("source"),("RewardNextQuest",))):
+            if not isinstance(source,dict):continue
+            for field in fields:
+                try:target=abs(integer(source,field,-MAX_ID,MAX_ID))
+                except ReviewError:continue
+                connect(qid,target)
+        evidence=row.get("chainEvidence")
+        links=evidence.get("links",[]) if isinstance(evidence,dict) else []
+        if not isinstance(links,list):continue
+        for link in links:
+            if not isinstance(link,dict):continue
+            connect(qid,link.get("sourceQuest"))
+            connect(qid,link.get("targetQuest"))
+            value=link.get("rawValue")
+            if type(value) is int:connect(qid,abs(value))
+    pending=set(linked)
+    components=[]
+    while pending:
+        stack=[min(pending)];component=set()
+        while stack:
+            qid=stack.pop()
+            if qid in component:continue
+            component.add(qid)
+            stack.extend(adjacent[qid]-component)
+        pending-=component
+        components.append([r for r in records if r["id"] in component])
+    return components
+
+
 def convert_batch(records, names, hidden):
     """Recompute the entire closed chain plan; never accept caller-supplied fields."""
     from quest_manager_linear_chain import plan
