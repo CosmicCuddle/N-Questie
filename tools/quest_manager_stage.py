@@ -20,12 +20,14 @@ from quest_manager_draft_file import _unique
 from quest_manager_editor import Drafts
 from quest_manager_effective_titles import read_index, MAX_BYTES
 from quest_manager_master import load
-from quest_manager_ordinary import convert, generate
+from quest_manager_ordinary import convert, convert_batch, generate, linked_components
 from quest_manager_package import ROOTS, REQUIRED, PREFIX, MANIFEST, hash_bytes, json_bytes, baseline_inventory
 from quest_manager_review import ReviewError
 import quest_manager_test_bundle as test_bundle
 import quest_manager_source_audit as source_audit
 import quest_manager_marker_stage as marker_stage
+import quest_manager_object_provision as object_provision
+import quest_manager_npc_item_provision as npc_item_provision
 
 DATA=Path("Compat/NQuestieCustomQuestData.lua")
 CORRECTION=Path("Compat/NQuestieExistingQuestCorrections.lua")
@@ -164,7 +166,7 @@ def diagnostic(plan):
     lines=[]
     for kind,eid,field in sorted(plan):
         fn="QueryNPCSingle" if kind=="npc" else "QueryObjectSingle"
-        lines.append(f"        do local query=QuestieDB.{fn}; assert(query({eid},'name'), 'missing compiled source'); local list=query({eid},'{field}') or {{}}; print('NQ_MANAGER_STAGE_REL {kind} {eid} {field} '..(#list==0 and '-' or table.concat(list,','))) end")
+        lines.append(f"        do local query=QuestieDB.{fn}; local exists=query({eid},'name')~=nil; local list=exists and (query({eid},'{field}') or {{}}) or {{}}; print('NQ_MANAGER_STAGE_REL {kind} {eid} {field} '..(#list==0 and '-' or table.concat(list,','))) end")
     return chr(10).join(lines)
 
 def run_compile(root,log,lua):
@@ -199,6 +201,9 @@ def compare(base,staged,rows,plan,title_changes=None):
                 ids("finishedByNpcs")+"/"+ids("finishedByGameObjects")+"/-",
                 ids("killNpcs"),ids("objectObjectives"),ids("itemObjectives")]
         if list(fields[:5])!=wanted or fields[5:8]!=("-","-","-"): raise ReviewError("Compiled objective or relationship mismatch.")
+        # The real compiler encodes an absent parentQuest scalar as 0.
+        if fields[13:16]!=(ids("preQuestSingle"),"-","0"):
+            raise ReviewError("Compiled prerequisite relationship mismatch.")
         if fields[8:11]!=(str(data["requiredRaces"]),str(data["requiredClasses"]),str(data["zoneOrSort"])) or fields[16:20]!=("0","0","0","0"):
             raise ReviewError("Compiled ordinary restrictions differ.")
 
@@ -218,7 +223,7 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         raise ReviewError("Candidate changed after confirmation.")
     original=projection(evidence)
     if original[-1]!=binding["evidenceSha256"]: raise ReviewError("Selected evidence changed.")
-    rows={r["id"]:convert(r)[0] for r in selected};plan=relation_plan(rows)
+    rows={q:data for q,(data,_) in convert_batch(selected,original[0],original[1]).items()};plan=relation_plan(rows)
     source_plan=source_audit.plan(selected)
     title_binding=None;title_records=[];title_changes={}
     if title_review is not None:
@@ -252,11 +257,20 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         base=run_compile(root,root/"baseline.log",lua_exe)
         base_sources=source_audit.read(root/"baseline.log",source_plan)
         if base[:4]!=original[:4]: raise ReviewError("Fresh compiled baseline differs from review evidence.")
+        new_objects=object_provision.prepare([{**r,"dependencies":[e for e in r.get("dependencies",[]) if e["type"]=="gameobject"]} for r in selected],rows,base_sources)
+        new_npcs,new_items=npc_item_provision.prepare(selected,rows,base_sources)
+        new_entities={("gameobject",p["id"]) for p in new_objects}|{("npc",p["id"]) for p in new_npcs}|{("item",p["id"]) for p in new_items}
+        if len(new_entities)>100:raise ReviewError("Combined new source batch limit.")
         marker_plans=marker_stage.select_reviewed(selected,base_sources,marker_selection) if marker_selection is not None else []
         marker_keys={(p["kind"],p["id"]) for p in marker_plans}
         rules=[f"assert(ALLOWED.questData[{q}]==nil); ALLOWED.questData[{q}]='*'" for q in rows]
         rules.extend(f"assert(ALLOWED.questData[{q}]==nil, 'protected title overlap'); ALLOWED.questData[{q}]={{[QK.name]=true}}" for q in title_changes)
-        for kind,eid in sorted({(k,n) for k,n,_ in plan}|marker_keys):
+        db_names={"npc":"npcData","gameobject":"objectData","item":"itemData"}
+        for kind,eid in sorted({(k,n) for k,n,_ in plan}|marker_keys|new_entities):
+            if (kind,eid) in new_entities:
+                db=db_names[kind]
+                rules.append(f"assert(ALLOWED.{db}[{eid}]==nil, 'protected source overlap'); ALLOWED.{db}[{eid}]='*'")
+                continue
             db="npcData" if kind=="npc" else "objectData"
             keys={"questStarts":10,"questEnds":11} if kind=="npc" else {"questStarts":2,"questEnds":3}
             allowed={keys[f] for k,n,f in plan if (k,n)==(kind,eid)}
@@ -265,13 +279,22 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
             rules.append(f"assert(ALLOWED.{db}[{eid}]==nil, 'protected source overlap'); ALLOWED.{db}[{eid}]={{{fields}}}")
         marker="local failures, passes = {}, 0"
         script=replace_once(script,marker,chr(10).join(rules)+chr(10)+marker)
-        checks=chr(10).join(f"    assert(QuestieDB.questData[{q}]==nil, 'inherited collision')" for q in rows)
+        checks=chr(10).join([*(f"    assert(QuestieDB.questData[{q}]==nil, 'inherited collision')" for q in rows),
+                              *(f"    assert(QuestieDB.{db_names[kind]}[{q}]==nil, 'inherited source collision')" for kind,q in sorted(new_entities))])
         script=replace_once(script,"    local t0 = os.clock()",checks+chr(10)+"    local t0 = os.clock()")
         addition=chr(10).join(["","-- ISOLATED staging only; do not install.","do","local candidates=(function()",lua,"end)()",
             "local custom=assert(NQuestieCustomQuestData)",
             "assert(type(custom.revision)=='number' and type(custom.quests)=='table')",
             "for id in pairs(candidates) do assert(custom.quests[id]==nil,'custom collision') end",
             "for id,row in pairs(candidates) do custom.quests[id]=row end","custom.revision=custom.revision+1","end",""])
+        if new_objects:
+            from quest_manager_generate import lua_title
+            addition+=object_provision.generate(new_objects)
+            checks=chr(10).join(f"        assert(QuestieDB.QueryObjectSingle({p['id']},'name')=={lua_title(p['name'])} and QuestieDB.QueryObjectSingle({p['id']},'zoneID')=={p['zoneID']}, 'compiled object mismatch')" for p in new_objects)
+            script=replace_once(script,anchor,checks+chr(10)+anchor)
+        if new_npcs or new_items:
+            addition+=npc_item_provision.generate(new_npcs,new_items)
+            script=replace_once(script,anchor,npc_item_provision.checks(new_npcs,new_items)+chr(10)+anchor)
         staged_bytes=original_data+addition.encode("ascii")
         (root/DATA).write_bytes(staged_bytes);(root/VALIDATOR).write_text(script,encoding="utf-8")
         correction_bytes=None
@@ -296,6 +319,12 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
         compare(base,staged,rows,plan,title_changes)
         staged_sources=source_audit.read(root/"staged.log",source_plan)
         expected_sources={key:dict(value) for key,value in base_sources.items()}
+        for p in new_objects:
+            expected_sources["gameobject",p["id"]]={"exists":True,"points":object_provision.expected_points(p),"drops":[]}
+        for p in new_npcs:
+            expected_sources["npc",p["id"]]={"exists":True,"points":object_provision.expected_points(p),"drops":[]}
+        for p in new_items:
+            expected_sources["item",p["id"]]={"exists":True,"points":[],"drops":sorted((key,q) for key in ("npcDrops","objectDrops") for q in p[key])}
         for p in marker_plans:
             expected_sources[p["kind"],p["id"]]["points"]=marker_stage.expected_points(p)
         if staged_sources!=expected_sources: raise ReviewError("Unexpected compiled source or marker change.")
@@ -314,6 +343,8 @@ def compile_review(receipt,master,package,evidence,*,repo=None,git_exe=None,lua_
                 "generationApproved":False,"installationApproved":False,"nativeValidation":"pending",
                 "limitations":["Static compiler proof only; maps, loot, scripted credit and live progression remain unverified.",
                                "Overlapping established correction sources refused; native installation not approved."]}
+        if new_entities:
+            result["sourceProvisioning"]={"status":"passed-isolated","objects":new_objects,"npcs":new_npcs,"items":new_items,"nativeValidation":"pending","installationApproved":False}
         if marker_plans:
             result["markerStaging"]={"status":"passed-isolated","selected":[{"kind":p["kind"],"id":p["id"],"proposal":p["proposal"]} for p in marker_plans],
                                      "stagedCorrectionSha256":hash_bytes(correction_bytes),"nativeValidation":"pending","installationApproved":False}
@@ -404,7 +435,21 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
         if type(qid) is not int or not 1<=qid<=MAX_ID or qid in seen:
             raise ReviewError("Invalid or duplicate imported quest ID.")
         seen.add(qid)
-        title=row.get("source",{}).get("LogTitle",row.get("name","Unknown"))
+    chain_results={}
+    for component in linked_components(records):
+        error=None
+        try:
+            convert_batch(component,names,hidden)
+        except ReviewError as exc:
+            error=str(exc)
+        for row in component:chain_results[row["id"]]=error
+    seen.clear()
+    for row in records:
+        qid=row.get("id")
+        if type(qid) is not int or not 1<=qid<=MAX_ID or qid in seen:
+            raise ReviewError("Invalid or duplicate imported quest ID.")
+        seen.add(qid)
+        title=(row.get("source") or {}).get("LogTitle",row.get("name","Unknown"))
         result={"id":qid,"title":title}
         if qid in hidden or qid in PROTECTED or qid in EXCLUDED or row.get("status")=="Excluded":
             result.update(status="Protected",reason="Established exclusion or dedicated custom path; no automatic change.")
@@ -415,6 +460,12 @@ def classify_guided(records,names,hidden,structure=None,levels=None):
             count=len(comparison["differences"]);unknown=len(comparison["unavailable"])
             result.update(status="Existing quest",effectiveTitle=names[qid],comparison=comparison,
                           reason=f"{count} observed field difference(s); {unknown} unavailable comparison field(s). Existing record preserved.")
+        elif qid in chain_results:
+            if chain_results[qid]:
+                result.update(status="Needs review",reason="Complete linked chain not generated: "+chain_results[qid])
+            else:
+                eligible.append(row)
+                result.update(status="New quest",reason="Supported complete linear chain; isolated compiler review required.")
         else:
             try:
                 convert(row)

@@ -11,6 +11,11 @@ TABLES = frozenset(("creature_template", "creature", "gameobject_template",
                     "gameobject", "item_template")) | LOOT_TABLES
 MAX_ENTITIES = 1000
 MAX_ROWS = 2000
+# Pinned core a7e2b9a, data/sql/base/db_world/{creature,item}_template.sql.
+# Collect only the metadata required by the existing custom source loader.
+# The separate loot-owner query retains its original narrow schema.
+NPC_FIELDS = ("entry", "name", "lootid", "minlevel", "maxlevel", "rank", "faction", "npcflag")
+ITEM_FIELDS = ("entry", "name", "startquest", "class", "subclass")
 SPAWN_FIELDS = ("guid", "map", "zoneId", "areaId", "position_x", "position_y", "position_z",
                 "orientation", "phaseMask", "spawnMask")
 
@@ -93,9 +98,9 @@ def collect(records, query):
 
     entities = {}
     for kind, table, fields in (
-        ("npc", "creature_template", ("entry", "name", "lootid")),
-        ("gameobject", "gameobject_template", ("entry", "name", "type")),
-        ("item", "item_template", item_fields),
+        ("npc", "creature_template", NPC_FIELDS),
+        ("gameobject", "gameobject_template", ("entry", "name", "type", "Data1")),
+        ("item", "item_template", ITEM_FIELDS),
     ):
         for row in select(table, fields, ("entry",), requested[kind]):
             entry = int(row["entry"])

@@ -133,6 +133,14 @@ jobs:
         run: python3 tools/test_generate_custom_quests.py
       - name: Verify full offline review ZIP assembly (synthetic quest data only)
         run: timeout --signal=TERM --kill-after=5s 120s python3 tools/quest_manager_package_integration.py
+      - name: Test generated closed linear quest chains through actual loader and compiler
+        if: ${{ github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
+        run: |
+          timeout --signal=TERM --kill-after=5s 120s python3 tools/test_quest_manager_linear_chain.py -v
+      - name: Test generated NPC and item sources through actual loader and compiler
+        if: ${{ github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
+        run: |
+          timeout --signal=TERM --kill-after=5s 120s python3 tools/test_quest_manager_npc_item_provision.py -v
       - name: Test private existing-quest level audit (synthetic data only)
         run: |
           python3 -m py_compile tools/audit_world_quest_levels.py

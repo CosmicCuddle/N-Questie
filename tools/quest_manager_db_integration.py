@@ -12,7 +12,7 @@ from pathlib import Path
 from pymysql.constants import CLIENT
 from quest_manager_db import ConnectionInput, read_world, strict_driver_connection, ReviewError
 from quest_manager_review import QUEST_FIELDS, ADDON_FIELDS, LINKS
-from quest_manager_dependencies import SPAWN_FIELDS
+from quest_manager_dependencies import SPAWN_FIELDS, NPC_FIELDS, ITEM_FIELDS
 from quest_manager_loot import FIELDS as LOOT_FIELDS
 from quest_manager_conditions import FIELDS as CONDITION_FIELDS
 
@@ -65,9 +65,9 @@ def sql_fixture():
     for name in LINKS:
         table(name, ("id", "quest"), {"id": 7, "quest": 2001}
               if name in ("creature_queststarter", "gameobject_questender") else {})
-    table("creature_template", ("entry", "name", "lootid"), {"entry": 7, "name": "NPC", "lootid": 12})
+    table("creature_template", NPC_FIELDS, dict(entry=7,name="NPC",lootid=12,minlevel=10,maxlevel=12,rank=1,faction=35,npcflag=2))
     table("gameobject_template", ("entry", "name", "type", "Data1"), {"entry": 7, "name": "Object", "type": 3, "Data1": 13})
-    table("item_template", ("entry", "name", "startquest"), {"entry": 7, "name": "Item", "startquest": 2001})
+    table("item_template", ITEM_FIELDS, {"entry":7,"name":"Item","startquest":2001,"class":12,"subclass":0})
     table("creature", SPAWN_FIELDS + ("id1", "id2", "id3"),
           dict(guid=22, id1=5, id2=7, map=0, zoneId=12, areaId=12, position_x=100, phaseMask=1, spawnMask=1))
     table("gameobject", SPAWN_FIELDS + ("id",), dict(guid=22, id=7, map=0, zoneId=12, areaId=12, position_y=200, phaseMask=1, spawnMask=1))
@@ -157,6 +157,10 @@ def main():
             "Direct synthetic review failed")
     deps = {(x["type"], x["id"]): x for x in rows[0]["dependencies"]}
     require(set(deps) == {("npc", 7), ("gameobject", 7), ("item", 7)}, "Typed dependency mismatch")
+    require({k:int(deps["npc",7]["template"][k]) for k in ("minlevel","maxlevel","rank","faction","npcflag")}=={"minlevel":10,"maxlevel":12,"rank":1,"faction":35,"npcflag":2},"NPC provisioning metadata missing")
+    require(int(deps["item",7]["template"]["class"])==12 and int(deps["item",7]["template"]["subclass"])==0,"Item provisioning metadata missing")
+    require(int(deps["gameobject",7]["template"]["Data1"])==13,"Gameobject loot metadata missing")
+    print("NQ_MANAGER_SOURCE_TEMPLATE_METADATA_PASS")
     require(deps["npc", 7]["spawns"][0]["raw"]["id2"] == 7, "Alternate spawn missing")
     require(int(deps["npc", 7]["spawns"][0]["raw"]["zoneId"]) == 12, "Stored zone missing")
     require(int(deps["gameobject", 7]["spawns"][0]["raw"]["areaId"]) == 12, "Stored area missing")

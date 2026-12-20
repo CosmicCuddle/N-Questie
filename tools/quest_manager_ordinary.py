@@ -23,10 +23,15 @@ def integer(row, key, lo, hi):
     return value
 
 def convert(row):
+    """Single-record conversion never accepts linked quest data."""
+    return _convert(row)
+
+
+def _convert(row, chain_fields=None):
     qid = row["id"]
     if qid in PROTECTED:
         raise ReviewError(f"Quest {qid} requires its established dedicated path.")
-    if row.get("chainEvidence",{}).get("links"):
+    if chain_fields is None and row.get("chainEvidence",{}).get("links"):
         raise ReviewError("Linked quest requires dedicated chain review before ordinary generation.")
     fields = original(row)
     draft(row, fields)
@@ -39,8 +44,10 @@ def convert(row):
     # flag, chain, provided-item or advanced condition translation.
     for key in ("Flags", "StartItem", "RewardNextQuest", *(f"ItemDrop{i}" for i in range(1,5))):
         integer(src, key, 0, 0)
-    for key in ("MaxLevel", "PrevQuestID", "NextQuestID", "ExclusiveGroup", "ProvidedItemCount", "SpecialFlags"):
+    for key in ("MaxLevel", "ExclusiveGroup", "ProvidedItemCount", "SpecialFlags"):
         integer(addon, key, 0, 0)
+    for key in ("PrevQuestID","NextQuestID"):
+        integer(addon,key,0,0 if chain_fields is None else MAX_ID)
     evidence = row.get("conditionEvidence")
     if not isinstance(evidence, dict) or evidence.get("scope") != "direct quest-offer source type 19 only" or evidence.get("status") != "No direct rows observed" or evidence.get("rows") != []:
         raise ReviewError("Direct condition evidence missing or requires a dedicated rule review.")
@@ -61,6 +68,8 @@ def convert(row):
             "questLevel": integer(src,"QuestLevel",1,32767), "zoneOrSort": integer(src,"QuestSortID",-32767,32767),
             "requiredRaces": integer(src,"AllowableRaces",0,65535),
             "requiredClasses": integer(addon,"AllowableClasses",0,65535), "questFlags": 0, "specialFlags": 0}
+    if chain_fields is not None:
+        data.update(chain_fields)
     lua_title(data["name"])
     for direction, label in (("starts","startedBy"), ("ends","finishedBy")):
         links = row.get("relationships", {}).get(direction, [])
@@ -100,9 +109,94 @@ def convert(row):
         raise ReviewError("Only one ordinary objective category per candidate; mixed or empty requires review.")
     return data, objectives
 
+def linked_ids(records):
+    """Mark linked imported IDs, including endpoints with incomplete evidence."""
+    selected={r["id"] for r in records}
+    linked=set()
+    for row in records:
+        qid=row["id"]
+        evidence=row.get("chainEvidence")
+        links=evidence.get("links",[]) if isinstance(evidence,dict) else []
+        for source,fields in ((row.get("addon"),("PrevQuestID","NextQuestID")),
+                              (row.get("source"),("RewardNextQuest",))):
+            if not isinstance(source,dict):continue
+            for field in fields:
+                value=source.get(field,0)
+                if value in (0,"0"):continue
+                linked.add(qid)
+                try:
+                    target=abs(integer(source,field,-MAX_ID,MAX_ID))
+                except ReviewError:continue
+                if target in selected:linked.add(target)
+        if not isinstance(links,list):
+            linked.add(qid);continue
+        for link in links:
+            linked.add(qid)
+            if isinstance(link,dict):
+                for key in ("sourceQuest","targetQuest"):
+                    target=link.get(key)
+                    if type(target) is int and target in selected:linked.add(target)
+    return linked
+
+
+def linked_components(records):
+    """Partition observed links without interpreting them as prerequisites.
+
+    Unsupported or incomplete relationships still connect their selected
+    endpoints. Only the complete component may proceed to chain validation.
+    """
+    linked=linked_ids(records)
+    adjacent={qid:set() for qid in linked}
+    def connect(a,b):
+        if type(a) is int and type(b) is int and a in adjacent and b in adjacent:
+            adjacent[a].add(b);adjacent[b].add(a)
+    for row in records:
+        qid=row["id"]
+        if qid not in linked:continue
+        for source,fields in ((row.get("addon"),("PrevQuestID","NextQuestID")),
+                              (row.get("source"),("RewardNextQuest",))):
+            if not isinstance(source,dict):continue
+            for field in fields:
+                try:target=abs(integer(source,field,-MAX_ID,MAX_ID))
+                except ReviewError:continue
+                connect(qid,target)
+        evidence=row.get("chainEvidence")
+        links=evidence.get("links",[]) if isinstance(evidence,dict) else []
+        if not isinstance(links,list):continue
+        for link in links:
+            if not isinstance(link,dict):continue
+            connect(qid,link.get("sourceQuest"))
+            connect(qid,link.get("targetQuest"))
+            value=link.get("rawValue")
+            if type(value) is int:connect(qid,abs(value))
+    pending=set(linked)
+    components=[]
+    while pending:
+        stack=[min(pending)];component=set()
+        while stack:
+            qid=stack.pop()
+            if qid in component:continue
+            component.add(qid)
+            stack.extend(adjacent[qid]-component)
+        pending-=component
+        components.append([r for r in records if r["id"] in component])
+    return components
+
+
+def convert_batch(records, names, hidden):
+    """Recompute the entire closed chain plan; never accept caller-supplied fields."""
+    from quest_manager_linear_chain import plan
+    linked=linked_ids(records)
+    fields=plan([r for r in records if r["id"] in linked],names,hidden) if linked else {}
+    return {r["id"]:_convert(r,fields.get(r["id"],{}) if r["id"] in linked else None) for r in records}
+
+
 def generate(records, drafts, evidence_path):
     names, hidden, digest = read_index(evidence_path, include_absent=True)
     rows, report = {}, []
+    if not 1 <= len(records) <= 100:
+        raise ReviewError("Select up to 100 ordinary quest records.")
+    converted=convert_batch(records,names,hidden)
     for row in records:
         if row.get("status") != "Review required":
             raise ReviewError("Select only reviewed ordinary quests; excluded or missing records cannot be emitted.")
@@ -111,7 +205,7 @@ def generate(records, drafts, evidence_path):
             raise ReviewError("Duplicate or already-present quest; dedicated correction review required.")
         if drafts.get(row):
             raise ReviewError("Ordinary additions currently use unmodified source values; proposed edits require separate review.")
-        data, objectives = convert(row)
+        data, objectives = converted[qid]
         rows[qid] = data
         report.append({"id":qid,"sourceSha256":fingerprint(row),"objectives":objectives})
     if not 1 <= len(rows) <= 100:

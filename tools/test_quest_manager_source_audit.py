@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from quest_manager_source_audit import read, reconcile, compare_spawn, TOLERANCE
+from quest_manager_source_audit import read, reconcile, compare_spawn, TOLERANCE, review_lines
 from quest_manager_review import ReviewError
 from quest_manager_mapdata import OUTDOOR
 
@@ -28,6 +28,15 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(item["clientOnly"],[("npc",21)])
         self.assertEqual(npc["status"],"marker review required")
         self.assertFalse(report["markerApproval"])
+        summary="\n".join(review_lines(report,9))
+        self.assertIn("World-only loot links: npc 20",summary)
+        self.assertIn("Questie-only loot links: npc 21",summary)
+        self.assertIn("Other Questie sources (preserved): vendors 22",summary)
+        self.assertIn("Existing item loot links are not automatically corrected.",summary)
+        self.assertIn("0/1 world spawns match a single compiled point",summary)
+        self.assertIn("gameplay remain unverified",summary)
+        self.assertEqual(review_lines(report,99),[])
+
     def test_parse_complete_and_refuse_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"test.log"

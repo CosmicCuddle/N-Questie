@@ -222,7 +222,7 @@ jobs:
           retention-days: 7
 
   disposable-mysql:
-    if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+    if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

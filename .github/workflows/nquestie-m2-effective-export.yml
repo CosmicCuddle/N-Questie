@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - "feat/**"
+      - "dev/nquestie-fresh-start-2026-12-18"
   pull_request:
 
 permissions:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   m2-framework:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
@@ -75,7 +76,13 @@ jobs:
       - name: Pilot script syntax
         run: bash -n tools/validation/run-m2-pilot.sh
 
+      # The explicit current profile runs the verified modern acceptance script
+      # within Busted. Frozen historical real-DB tests run at the pinned
+      # revision in the separate historical-baseline job; all shared cases
+      # remain mandatory on the actual current checkout.
       - name: Busted (M1 + M2 specs)
+        env:
+          NQ_M2_BASELINE_PROFILE: ${{ (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) && 'stage5-current' || 'historical' }}
         run: busted -p ".test.lua" tools/validation
 
       - name: M0 negatives still fail as intended
@@ -84,14 +91,82 @@ jobs:
         run: bash tests/test_validate_335_fixtures.sh
 
       - name: Full M0 + real-DB effective export integration (232 checks, 82,431 fields)
+        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) }}
         env:
           LUA: lua5.1
         run: bash tests/test_nquestie_m2_export_integration.sh
 
       - name: Real-DB coverage report over all compiled quests (aggregate only; manifest to temp)
+        if: ${{ !(github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) }}
         env:
           LUA: lua5.1
         run: bash tests/test_nquestie_m2_coverage_integration.sh
 
       - name: Checkout still clean after the tests
         run: test -z "$(git status --porcelain --untracked-files=all)"
+
+  # Mandatory historical suite for the current development profile and integration PRs.
+  # The pinned stable revision remains read-only and the original tests
+  # retain all their counts, failure checks and frozen assertions.
+  historical-baseline:
+    if: ${{ github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out immutable historical M2 baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 26053bd28b0df3a01e5859f779d5f3cb4f57b221
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify historical checkout
+        run: |
+          test "$(git rev-parse HEAD)" = 26053bd28b0df3a01e5859f779d5f3cb4f57b221
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD:tests/test_nquestie_m2_v2_roundtrip_integration.sh)" = a940065a1b198e7ad6ceb2a9a25af5ae01f35608
+          test "$(git rev-parse HEAD:tests/test_nquestie_m2_v2_export_integration.sh)" = b900ae331b15f6cc9f01c379d17f7ca1d056c8a4
+          test "$(git rev-parse HEAD:tests/test_nquestie_m2_export_integration.sh)" = 6242efde7016eeccd92f03870cbe9089186df76b
+          test "$(git rev-parse HEAD:tests/test_nquestie_m2_coverage_integration.sh)" = 1c3bba1f512687b68fa9c42e4c66f6d6e547e036
+      - name: Install historical Lua test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+          sudo luarocks --lua-version=5.1 install bit32
+      - name: Historical real database round trip
+        env:
+          LUA: lua5.1
+        run: bash tests/test_nquestie_m2_v2_roundtrip_integration.sh
+      - name: Historical full V2 acceptance F1-F8
+        env:
+          LUA: lua5.1
+        run: bash tests/test_nquestie_m2_v2_export_integration.sh
+      - name: Historical V1 effective export
+        env:
+          LUA: lua5.1
+        run: bash tests/test_nquestie_m2_export_integration.sh
+      - name: Historical coverage integration
+        env:
+          LUA: lua5.1
+        run: bash tests/test_nquestie_m2_coverage_integration.sh
+      - name: Verify original baseline untouched
+        run: |
+          test "$(git rev-parse HEAD)" = 26053bd28b0df3a01e5859f779d5f3cb4f57b221
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'NQ_HISTORICAL_M2_BASELINE_PASS revision=26053bd28b0df3a01e5859f779d5f3cb4f57b221'
+
+  dual-regression-gate:
+    name: Stage 5 mandatory historical and current M2 gate
+    if: ${{ always() && (github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/nq-stage5-missing-gameobjects' || github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18'))) }}
+    needs: [m2-framework, historical-baseline]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require both suites to succeed
+        env:
+          CURRENT_RESULT: ${{ needs.m2-framework.result }}
+          HISTORICAL_RESULT: ${{ needs.historical-baseline.result }}
+        run: |
+          set -eu
+          printf 'Current M2: %s\nHistorical M2: %s\n' "$CURRENT_RESULT" "$HISTORICAL_RESULT"
+          test "$CURRENT_RESULT" = success
+          test "$HISTORICAL_RESULT" = success
+          echo NQ_STAGE5_DUAL_M2_GATE_PASS

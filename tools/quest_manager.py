@@ -25,6 +25,7 @@ import quest_manager_stage as compiler_stage
 import quest_manager_test_bundle as test_bundle
 import quest_manager_toolchain as toolchain
 import quest_manager_bundled as bundled
+from quest_manager_source_audit import review_lines as source_review_lines
 
 
 class App:
@@ -281,8 +282,8 @@ class App:
         ttk.Checkbutton(dialog, text="Save / replace connection after successful review (Windows protected)",
                         variable=remember, state=profile_state).grid(row=8, column=0, columnspan=3,
                                                                       sticky="w", padx=12, pady=6)
-        discover_chain = tk.BooleanVar(value=False)
-        ttk.Checkbutton(dialog, text="Discover linked quests (up to 100, read-only)", variable=discover_chain,state="disabled" if catalogue_inputs else "normal").grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
+        discover_chain = tk.BooleanVar(value=catalogue_inputs is None)
+        ttk.Checkbutton(dialog, text="Automatically include linked quests for review (up to 100, read-only)", variable=discover_chain,state="disabled" if catalogue_inputs is not None else "normal").grid(row=9,column=0,columnspan=3,sticky="w",padx=12,pady=6)
         ttk.Label(dialog, textvariable=message, wraplength=520).grid(row=10, column=0, columnspan=3, padx=12, pady=8)
         def submit():
             try:
@@ -526,7 +527,11 @@ class App:
                 for index, row in enumerate(value):
                     self.tree.insert("", "end", iid=str(index),
                                      values=(row["id"], row.get("name", "—"), row["status"]))
-                status = f"{len(value)} selected records reviewed. Title-only review candidates available after editing."
+                discovered=sum(r.get("chainEvidence",{}).get("seed") is False for r in value)
+                status = f"{len(value)} imported records reviewed."
+                if discovered:
+                    status += f" {discovered} linked quest(s) found automatically."
+                status += " Review the records before preparing an update."
                 if pending is not None and profiles.verified_review(value):
                     try:
                         profiles.save(pending)
@@ -906,13 +911,17 @@ class App:
         dialog.geometry("900x620");dialog.minsize(680,460)
         dialog.transient(self.root);dialog.grab_set()
         count=len(report["addedRecords"])
-        ttk.Label(dialog,text=f"{len(outcomes)} requested quests • {count} supported additions",
+        ttk.Label(dialog,text=f"{len(outcomes)} imported quests • {count} supported additions",
                   font=("Segoe UI",14,"bold")).pack(anchor="w",padx=12,pady=(12,4))
         ttk.Label(dialog,text="Review supported additions and database title corrections together. Other existing quest fields remain unchanged.",wraplength=800).pack(anchor="w",padx=12,pady=(0,8))
         if report.get("guidedSetupWarning"):
             ttk.Label(dialog,text=report["guidedSetupWarning"],wraplength=800).pack(anchor="w",padx=12,pady=4)
         if report.get("guidedBundled"):
             ttk.Label(dialog,text="Included compiler and baseline verified. No external compiler setup required.",wraplength=800).pack(anchor="w",padx=12,pady=4)
+        sources=report.get("sourceProvisioning",{})
+        counts={k:len(sources.get(k,[])) for k in ("npcs","objects","items")}
+        if any(counts.values()):
+            ttk.Label(dialog,text=f"New sources: {counts['npcs']} NPCs, {counts['objects']} gameobjects, {counts['items']} items. Static evidence only; native verification pending.",wraplength=800).pack(anchor="w",padx=12,pady=4)
         body=ttk.Frame(dialog);body.pack(fill="both",expand=True,padx=12,pady=4)
         tree=ttk.Treeview(body,columns=("id","name","status"),show="headings",height=8,selectmode="browse")
         for key,label,width in (("id","ID",80),("name","Quest",390),("status","Result",150)):
@@ -938,6 +947,7 @@ class App:
                 if not comparison["differences"]:lines.append("No differences observed in the compared fields.")
                 if comparison["unavailable"]:lines.extend(["","Unavailable: "+", ".join(comparison["unavailable"])])
                 lines.extend(["",comparison["notCompared"]])
+            lines.extend(source_review_lines(report.get("sourceMarkerReview",{}),entry["id"]))
             text.configure(state="normal");text.delete("1.0","end");text.insert("1.0",chr(10).join(lines));text.configure(state="disabled")
         tree.bind("<<TreeviewSelect>>",show)
         if outcomes:tree.selection_set("0");show()
@@ -1034,6 +1044,12 @@ class App:
             if len(selected)>100:
                 messagebox.showerror("Selection limit","Choose at most 100 marker entities.",parent=dialog);return
             summary=f"Compile {len(report['addedRecords'])} quests and {len(selected)} explicitly selected marker entities in a disposable checkout?"
+            sources=report.get("sourceProvisioning",{})
+            for label,key in (("NPC","npcs"),("gameobject","objects"),("item","items")):
+                entries=sources.get(key,[])
+                if entries:
+                    details=[f"{p['id']}: {p['name']} — "+(f"area {p['zoneID']}, {len(p['points'])} static points" if key!="items" else f"{len(p['npcDrops'])} NPC and {len(p['objectDrops'])} gameobject loot owners") for p in entries]
+                    summary+=chr(10)*2+f"Include new {label} sources:"+chr(10)+chr(10).join(details)
             if title_review:
                 summary+=chr(10)*2+"Include these database title changes:"+chr(10)+chr(10).join(
                     f"{r['id']}: {r['operation']['expected']} → {r['operation']['replacement']}" for r in title_review["binding"]["proposal"]["records"])

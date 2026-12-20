@@ -38,32 +38,37 @@ jobs:
         run: luac -p cli/validate-335.lua tests/fixtures/validate335/*.lua
 
       - name: Validate effective 3.3.5a Questie DB with all 58 reviewed level corrections
+        id: baseline_validation
         env:
           NQ_VALIDATE_EXPECT_LEVEL_COUNT: '58'
-          NQ_STAGE3_PUBLIC_INDEX: ${{ github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' && '1' || '0' }}
+          NQ_STAGE3_PUBLIC_INDEX: ${{ (github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) || github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) && '1' || '0' }}
         shell: bash
         run: |
           set -o pipefail
           lua cli/validate-335.lua 2>&1 | tee "$RUNNER_TEMP/nq-m0-effective.log"
 
       - name: Verify manager candidate against actual compiled public index
-        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        if: ${{ github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
         run: python3 tools/quest_manager_effective_integration.py "$RUNNER_TEMP/nq-m0-effective.log"
 
       - name: Compile synthetic generated quests in disposable full baseline
-        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) || github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')
         run: python3 tools/quest_manager_stage_integration.py "$RUNNER_TEMP/nq-m0-effective.log"
 
       - name: Compile synthetic existing quest title correction in disposable full baseline
-        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        if: ${{ github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
         run: python3 tools/quest_manager_correction_integration.py "$RUNNER_TEMP/nq-m0-effective.log"
 
       - name: Compile synthetic NPC and gameobject marker additions in disposable full baseline
-        if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
+        if: ${{ github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) }}
         run: python3 tools/quest_manager_marker_integration.py "$RUNNER_TEMP/nq-m0-effective.log"
 
       # Restored pair now runs through normal TOC and compiler above.
       - name: Negative tests (synthetic faults must fail the harness)
+        # On the current development profile, execute the independent negatives
+        # after a successful baseline even if another integration test failed.
+        # The failed integration still fails the job; no continue-on-error.
+        if: ${{ !cancelled() && (success() || ((github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18' || (github.event_name == 'pull_request' && (github.head_ref == 'dev/nquestie-fresh-start-2026-12-18' || github.base_ref == 'dev/nquestie-fresh-start-2026-12-18')) || github.ref == 'refs/heads/feat/nq-stage5-missing-gameobjects' || (github.event_name == 'pull_request' && github.head_ref == 'feat/nq-stage5-missing-gameobjects')) && steps.baseline_validation.outcome == 'success')) }}
         env:
           LUA: lua
         run: bash tests/test_validate_335_fixtures.sh
