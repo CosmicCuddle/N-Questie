@@ -603,7 +603,11 @@ class App:
                 result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,bundle_target=target)
             else:
                 result=compiler_stage.save_report(target,*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
-            return f"Isolated compiler passed: {len(result['addedRecords'])} candidates; {result['existingRecords']} existing records preserved. No installation approval."
+            source_review=result.get("sourceMarkerReview",{})
+            unresolved=sum(e["status"].endswith("review required") for r in source_review.get("records",[]) for e in r["entities"])
+            summary=f"Isolated compiler passed: {len(result['addedRecords'])} candidates; {result['existingRecords']} existing records preserved."
+            if source_review: summary+=f" Source/marker review required for {unresolved} entity observations."
+            return summary+" No installation approval."
         self.launch(work,folder_recovery=True)
         self.status.set("Validating exact inputs and compiling disposable baseline and staged data. No live addon writes.")
 

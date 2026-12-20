@@ -71,8 +71,16 @@ def compare_spawn(spawn,points):
         if candidate.get("questieMapStatus")!="candidate only": continue
         zone=candidate.get("areaId");mapping=OUTDOOR.get(zone)
         if not mapping or candidate.get("uiMapID")!=mapping[0]: continue
+        _,physical,width,height,left,top=mapping
+        raw=spawn.get("raw",{})
+        try:
+            if int(raw["map"])!=physical: continue
+            expected_x=(left-float(raw["position_y"]))/width*100
+            expected_y=(top-float(raw["position_x"]))/height*100
+        except (KeyError,TypeError,ValueError,OverflowError): continue
         x,y=candidate.get("questiePercentX"),candidate.get("questiePercentY")
         if type(x) not in (int,float) or type(y) not in (int,float) or not (0<=x<=100 and 0<=y<=100): continue
+        if not (math.isfinite(expected_x) and math.isfinite(expected_y)) or max(abs(x-expected_x),abs(y-expected_y))>0.000001: continue
         for index,(z,a,b) in enumerate(points):
             if z==zone and 0<=a<=100 and 0<=b<=100 and max(abs(a-x),abs(b-y))<=TOLERANCE:
                 matches.append(index)
@@ -86,12 +94,14 @@ def reconcile(records,compiled):
             kind,eid=entity["type"],entity["id"];client=compiled[kind,eid]
             result={"type":kind,"id":eid,"clientExists":client["exists"]}
             if kind=="item":
-                owners={(c["owner"]["type"],c["owner"]["id"]) for r in row.get("lootEvidence",[]) if r["item"]==eid for c in r["candidates"] if c.get("owner")}
+                candidates=[c for r in row.get("lootEvidence",[]) if r["item"]==eid for c in r["candidates"]]
+                owners={(c["owner"]["type"],c["owner"]["id"]) for c in candidates if c.get("owner")}
                 links={(("npc" if f=="npcDrops" else "gameobject"),i) for f,i in client["drops"] if f in ("npcDrops","objectDrops")}
                 result.update(serverStaticOwners=sorted(owners),clientDirectLootOwners=sorted(links),
                               serverOnly=sorted(owners-links),clientOnly=sorted(links-owners),
+                              unresolvedServerPaths=sum(not c.get("owner") for c in candidates),
                               otherClientSources=[list(v) for v in client["drops"] if v[0] not in ("npcDrops","objectDrops")],
-                              status="direct-source sets agree" if client["exists"] and owners and owners==links else "source review required")
+                              status="direct-source sets agree" if client["exists"] and owners and owners==links and all(c.get("owner") for c in candidates) else "source review required")
             else:
                 points=client["points"];matched=set();spawns=[]
                 for spawn in entity.get("spawns",[]):
@@ -100,7 +110,7 @@ def reconcile(records,compiled):
                                    "status":"coordinate candidate matches" if len(indices)==1 else "ambiguous" if indices else "unmatched or unconverted"})
                 result.update(compiledPoints=[list(v) for v in points],serverSpawns=spawns,
                               unmatchedClientPoints=[index for index in range(len(points)) if index not in matched],
-                              status="coordinate candidates agree" if client["exists"] and spawns and points and all(len(v["matchedClientPointIndices"])==1 for v in spawns) and len(matched)==len(points) else "marker review required")
+                              status="coordinate candidates agree" if client["exists"] and spawns and points and all(len(v["matchedClientPointIndices"])==1 for v in spawns) and len(matched)==len(points)==len(spawns) else "marker review required")
             entities.append(result)
         review.append({"id":row["id"],"entities":entities})
     return {"records":review,"coordinateTolerancePercent":TOLERANCE,"status":"static review only",
