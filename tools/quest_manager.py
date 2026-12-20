@@ -20,6 +20,7 @@ import quest_manager_ordinary as ordinary
 import quest_manager_package as review_package
 import quest_manager_approval as approval
 import quest_manager_stage as compiler_stage
+import quest_manager_test_bundle as test_bundle
 
 
 class App:
@@ -95,6 +96,10 @@ class App:
         compiler_buttons.pack(fill="x", pady=(0,8))
         self.compiler_button = ttk.Button(compiler_buttons, text="Validate confirmed staging with compiler", command=self.compile_staging)
         self.compiler_button.pack(side="left")
+        self.test_bundle_button = ttk.Button(compiler_buttons, text="Build validated test bundle", command=lambda: self.compile_staging(test_output=True))
+        self.test_bundle_button.pack(side="left", padx=8)
+        self.verify_test_button = ttk.Button(compiler_buttons, text="Verify test bundle", command=self.verify_test_bundle)
+        self.verify_test_button.pack(side="left")
         backup_buttons = ttk.Frame(panel)
         backup_buttons.pack(fill="x", pady=(0, 8))
         self.backup_button = ttk.Button(backup_buttons, text="Back up saved file", command=self.backup_file)
@@ -278,6 +283,8 @@ class App:
         self.verify_package_button.configure(state="disabled")
         self.approval_button.configure(state="disabled")
         self.compiler_button.configure(state="disabled")
+        self.test_bundle_button.configure(state="disabled")
+        self.verify_test_button.configure(state="disabled")
         self.backup_button.configure(state="disabled")
         self.restore_button.configure(state="disabled")
         self.addon_backup_button.configure(state="disabled")
@@ -560,7 +567,7 @@ class App:
         ttk.Button(actions,text="Confirm isolated staging only",command=confirm).pack(side="left")
         ttk.Button(actions,text="Cancel",command=window.destroy).pack(side="right")
 
-    def compile_staging(self):
+    def compile_staging(self,test_output=False):
         if self.busy:
             return
         paths=[]
@@ -582,13 +589,29 @@ class App:
         if not messagebox.askyesno("Run isolated compiler?",
                 "Only use tools and source checkout you trust. The compiler runs locally from a disposable copy. It does not execute Lua from the archive, install or release an addon. Compiler validation is not native gameplay approval. Continue?",parent=self.root):
             return
-        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=compiler_stage.SUFFIX,initialfile="staging.nqcompile.json",filetypes=[("Private compiler report","*.nqcompile.json")])
+        if test_output:
+            if not messagebox.askyesno("Private test bundle only?", "Retain the compiler-validated development addon and exact original rollback reference in a private archive. Do not install or release it. Native gameplay approval is still required.",parent=self.root): return
+            target=filedialog.asksaveasfilename(parent=self.root,defaultextension=test_bundle.SUFFIX,initialfile="quest-test.nqtest.zip",filetypes=[("Private test bundle","*.nqtest.zip")])
+        else:
+            target=filedialog.asksaveasfilename(parent=self.root,defaultextension=compiler_stage.SUFFIX,initialfile="staging.nqcompile.json",filetypes=[("Private compiler report","*.nqcompile.json")])
         if not target: return
         def work():
-            result=compiler_stage.save_report(target,*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
+            if test_output:
+                result=compiler_stage.compile_review(*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path,bundle_target=target)
+            else:
+                result=compiler_stage.save_report(target,*paths,repo=checkout,git_exe=git_path,lua_exe=lua_path)
             return f"Isolated compiler passed: {len(result['addedRecords'])} candidates; {result['existingRecords']} existing records preserved. No installation approval."
         self.launch(work,folder_recovery=True)
         self.status.set("Validating exact inputs and compiling disposable baseline and staged data. No live addon writes.")
+
+    def verify_test_bundle(self):
+        if self.busy: return
+        path=filedialog.askopenfilename(parent=self.root,title="Choose private test bundle",filetypes=[("Test bundle","*.nqtest.zip")])
+        if not path: return
+        def work():
+            result=test_bundle.verify(path)
+            return f"Test bundle integrity verified: {result['runtimeFiles']} files per copy, one intended changed file. Native testing and installation approval remain pending."
+        self.launch(work,folder_recovery=True)
 
     def backup_file(self):
         if self.busy:
@@ -833,6 +856,8 @@ class App:
         self.verify_package_button.configure(state="disabled" if self.busy else "normal")
         self.approval_button.configure(state="disabled" if self.busy else "normal")
         self.compiler_button.configure(state="disabled" if self.busy else "normal")
+        self.test_bundle_button.configure(state="disabled" if self.busy else "normal")
+        self.verify_test_button.configure(state="disabled" if self.busy else "normal")
         self.backup_button.configure(state="disabled" if self.busy else "normal")
         self.restore_button.configure(state="disabled" if self.busy else "normal")
         self.addon_backup_button.configure(state="disabled" if self.busy else "normal")
