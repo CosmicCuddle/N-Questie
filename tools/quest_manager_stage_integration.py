@@ -102,6 +102,21 @@ def main(log):
         assert marker["proposedAppend"][0]["areaId"]==1519
         assert marker["proposedAppend"][0]["percentX"]==20 and marker["proposedAppend"][0]["percentY"]==30
         print("NQ_MANAGER_STATIC_MARKER_PROPOSAL_PASS synthetic=1 runtimeChanges=0")
+        # Repeat the exact receipt-bound compilation with the explicitly reviewed
+        # marker on a starter/ender that also receives new reverse links.
+        selection=[{"kind":"npc","id":197,"proposal":marker}]
+        combined=compile_review(receipt,master,package,log,repo=repo,marker_selection=selection)
+        assert combined["addedRecords"]==list(IDS) and combined["existingRecords"]==9164
+        assert combined["protectedHiddenIds"]==1433 and not combined["installationApproved"]
+        assert combined["markerStaging"]["selected"]==selection
+        assert combined["markerStaging"]["status"]=="passed-isolated"
+        assert not combined["markerStaging"]["installationApproved"]
+        after=next(e for e in combined["sourceMarkerReview"]["records"][0]["entities"] if e["type"]=="npc" and e["id"]==197)
+        assert not after["markerProposals"]["proposedAppend"]
+        assert after["serverSpawns"][0]["status"]=="coordinate candidate matches"
+        assert len(after["compiledPoints"])==len(marker["expectedOldPoints"])+1
+        print("NQ_MANAGER_COMBINED_QUEST_MARKER_PASS added=3 markerEntities=1 existing=9164")
+
         print("NQ_MANAGER_COMPILED_SOURCE_MARKER_REVIEW_PASS")
         print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
         assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
