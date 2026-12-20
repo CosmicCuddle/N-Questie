@@ -1,6 +1,6 @@
 """Bounded missing NPC and objective-item provisioning, using the existing loader.
-Only ordinary direct NPCs and objective items with direct static NPC loot
-from already compiled owners are supported. No vendor/script/reference loot
+Only ordinary direct NPCs and objective items with direct static NPC/object
+loot from already compiled owners are supported. No vendor/script/reference loot
 or existing item source mutation. Native availability remains unverified.
 """
 from quest_manager_marker_candidates import candidate
@@ -49,17 +49,23 @@ def prepare(records,rows,compiled):
                 evidence=[r for r in record.get("lootEvidence",[]) if r.get("item")==eid]
                 if len(evidence)!=1 or not evidence[0].get("candidates"):
                     raise ReviewError("Missing item requires complete direct loot evidence.")
-                owners=set()
+                owners={"npc":set(),"gameobject":set()}
                 for link in evidence[0]["candidates"]:
                     owner=link.get("owner") or {};oid=owner.get("id")
-                    if owner.get("type")!="npc" or type(oid) is not int or not compiled.get(("npc",oid),{}).get("exists"):
-                        raise ReviewError("Missing item currently requires already compiled NPC loot owners.")
+                    owner_kind=owner.get("type")
+                    if owner_kind not in owners or type(oid) is not int or not compiled.get((owner_kind,oid),{}).get("exists"):
+                        raise ReviewError("Missing item requires already compiled NPC or gameobject loot owners.")
+                    table={"npc":"creature_loot_template","gameobject":"gameobject_loot_template"}[owner_kind]
                     path=link.get("path")
-                    if not isinstance(path,list) or len(path)!=1 or path[0].get("table")!="creature_loot_template" or link.get("scope")!="possible-static-loot":
-                        raise ReviewError("Missing item requires direct creature loot; reference or scripted sources need review.")
+                    if not isinstance(path,list) or len(path)!=1 or path[0].get("table")!=table or link.get("scope")!="possible-static-loot":
+                        raise ReviewError("Missing item requires direct static loot; reference or scripted sources need review.")
                     source=path[0].get("row",{})
-                    owner_template=deps.get(("npc",oid),{}).get("template",{})
-                    lootid=integer(owner_template,"lootid",1,MAX_ID)
+                    owner_template=deps.get((owner_kind,oid),{}).get("template",{})
+                    if integer(owner_template,"entry",1,MAX_ID)!=oid:
+                        raise ReviewError("Loot owner template identity differs.")
+                    if owner_kind=="gameobject" and integer(owner_template,"type",0,255) not in (3,25):
+                        raise ReviewError("Unsupported gameobject loot owner type.")
+                    lootid=integer(owner_template,"lootid" if owner_kind=="npc" else "Data1",1,MAX_ID)
                     if (integer(source,"Entry",1,MAX_ID)!=lootid or link.get("lootTemplate")!=lootid
                         or integer(source,"Item",1,MAX_ID)!=eid):
                         raise ReviewError("Item loot identity differs from owner template.")
@@ -69,9 +75,9 @@ def prepare(records,rows,compiled):
                     except (KeyError,TypeError,ValueError):raise ReviewError("Invalid loot chance.") from None
                     if not math.isfinite(chance) or not 0<chance<=100 or int(source["MinCount"])>int(source["MaxCount"]):
                         raise ReviewError("Unsupported direct loot chance or quantity.")
-                    owners.add(oid)
-                if not owners or len(owners)>255:raise ReviewError("Missing item loot owner limit.")
-                result={"id":eid,"name":name,**values,"npcDrops":sorted(owners)}
+                    owners[owner_kind].add(oid)
+                if not any(owners.values()) or sum(map(len,owners.values()))>255:raise ReviewError("Missing item loot owner limit.")
+                result={"id":eid,"name":name,**values,"npcDrops":sorted(owners["npc"]),"objectDrops":sorted(owners["gameobject"])}
                 target=items
             else:raise ReviewError("Unsupported missing source type.")
             if eid in target and target[eid]!=result:raise ReviewError("Conflicting shared missing source evidence.")
@@ -90,9 +96,10 @@ def generate(npcs,items):
         lines.extend([f"assert(custom.sources.npcs[{eid}]==nil,'custom NPC collision')",
                       f"custom.sources.npcs[{eid}]={{name={lua_title(p['name'])},{fields},spawns={{[{zone}]={{{coords}}}}}}}"])
     for p in items:
-        eid=p["id"];owners=",".join(map(str,p["npcDrops"]))
+        eid=p["id"]
+        drops="".join(","+key+"={"+",".join(map(str,p[key]))+"}" for key in ("npcDrops","objectDrops") if p[key])
         lines.extend([f"assert(custom.sources.items[{eid}]==nil,'custom item collision')",
-                      f"custom.sources.items[{eid}]={{name={lua_title(p['name'])},class={p['class']},subClass={p['subClass']},npcDrops={{{owners}}}}}"])
+                      f"custom.sources.items[{eid}]={{name={lua_title(p['name'])},class={p['class']},subClass={p['subClass']}{drops}}}"])
     return chr(10).join(lines+["end",""])
 
 def checks(npcs,items):
