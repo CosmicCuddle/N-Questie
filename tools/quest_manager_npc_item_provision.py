@@ -1,16 +1,58 @@
 """Bounded missing NPC and objective-item provisioning, using the existing loader.
-Only ordinary direct NPCs and objective items with direct static NPC/object
-loot from already compiled owners are supported. No vendor/script/reference loot
-or existing item source mutation. Native availability remains unverified.
+Only ordinary direct NPCs and objective items with bounded ungrouped static
+NPC/object loot paths from compiled owners are supported. No vendor/script
+loot or existing item source mutation. Native availability remains unverified.
 """
 from quest_manager_marker_candidates import candidate
 from quest_manager_generate import lua_title
 from quest_manager_ordinary import integer
 from quest_manager_review import MAX_ID, ReviewError
 from quest_manager_object_provision import expected_points
+from quest_manager_loot import FIELDS as LOOT_FIELDS, MAX_DEPTH
 import math
 
 NPC_DIRECT=("startedByNpcs","finishedByNpcs","killNpcs")
+
+def verify_loot_path(link, table, lootid, eid):
+    """Validate a possible static source, not its actual drop probability."""
+    path=link.get("path")
+    if (link.get("scope")!="possible-static-loot" or link.get("lootTemplate")!=lootid
+        or not isinstance(path,list) or not 1<=len(path)<=MAX_DEPTH+1):
+        raise ReviewError("Missing or unsupported static loot path.")
+    seen=set()
+    expected=lootid
+    for index,step in enumerate(path):
+        last=index==len(path)-1
+        expected_table=table if index==0 else "reference_loot_template"
+        if not isinstance(step,dict) or step.get("table")!=expected_table:
+            raise ReviewError("Unexpected loot path table.")
+        source=step.get("row")
+        if not isinstance(source,dict) or set(source)!=set(LOOT_FIELDS):
+            raise ReviewError("Incomplete loot path row.")
+        entry=integer(source,"Entry",1,MAX_ID)
+        if entry!=expected or (expected_table,entry) in seen:
+            raise ReviewError("Broken or cyclic loot path.")
+        seen.add((expected_table,entry))
+        for field,lo,hi in (("LootMode",1,1),("GroupId",0,0),("MinCount",1,255),("MaxCount",1,255),("QuestRequired",0,1)):
+            integer(source,field,lo,hi)
+        low=integer(source,"MinCount",1,255)
+        high=integer(source,"MaxCount",1,255)
+        try:chance=float(source["Chance"])
+        except (KeyError,TypeError,ValueError):raise ReviewError("Invalid loot chance.") from None
+        if not math.isfinite(chance) or not 0.000001<=chance<=100 or low>high:
+            raise ReviewError("Unsupported static loot chance or quantity.")
+        reference=integer(source,"Reference",-MAX_ID,MAX_ID)
+        if last:
+            if reference or integer(source,"Item",1,MAX_ID)!=eid:
+                raise ReviewError("Loot path does not end at the requested item.")
+        else:
+            # Reference count is a multiplicator in the pinned core.
+            # Only accept equal counts and no ignored quest-required flag.
+            if not reference or low!=high or integer(source,"QuestRequired",0,1)!=0:
+                raise ReviewError("Unsupported reference loot row.")
+            integer(source,"Item",0,MAX_ID)
+            expected=abs(reference)
+
 
 def prepare(records,rows,compiled):
     npcs={};items={}
@@ -56,25 +98,13 @@ def prepare(records,rows,compiled):
                     if owner_kind not in owners or type(oid) is not int or not compiled.get((owner_kind,oid),{}).get("exists"):
                         raise ReviewError("Missing item requires already compiled NPC or gameobject loot owners.")
                     table={"npc":"creature_loot_template","gameobject":"gameobject_loot_template"}[owner_kind]
-                    path=link.get("path")
-                    if not isinstance(path,list) or len(path)!=1 or path[0].get("table")!=table or link.get("scope")!="possible-static-loot":
-                        raise ReviewError("Missing item requires direct static loot; reference or scripted sources need review.")
-                    source=path[0].get("row",{})
                     owner_template=deps.get((owner_kind,oid),{}).get("template",{})
                     if integer(owner_template,"entry",1,MAX_ID)!=oid:
                         raise ReviewError("Loot owner template identity differs.")
                     if owner_kind=="gameobject" and integer(owner_template,"type",0,255) not in (3,25):
                         raise ReviewError("Unsupported gameobject loot owner type.")
                     lootid=integer(owner_template,"lootid" if owner_kind=="npc" else "Data1",1,MAX_ID)
-                    if (integer(source,"Entry",1,MAX_ID)!=lootid or link.get("lootTemplate")!=lootid
-                        or integer(source,"Item",1,MAX_ID)!=eid):
-                        raise ReviewError("Item loot identity differs from owner template.")
-                    for field,lo,hi in (("Reference",0,0),("LootMode",1,1),("GroupId",0,0),("MinCount",1,255),("MaxCount",1,255),("QuestRequired",0,1)):
-                        integer(source,field,lo,hi)
-                    try:chance=float(source["Chance"])
-                    except (KeyError,TypeError,ValueError):raise ReviewError("Invalid loot chance.") from None
-                    if not math.isfinite(chance) or not 0<chance<=100 or int(source["MinCount"])>int(source["MaxCount"]):
-                        raise ReviewError("Unsupported direct loot chance or quantity.")
+                    verify_loot_path(link,table,lootid,eid)
                     owners[owner_kind].add(oid)
                 if not any(owners.values()) or sum(map(len,owners.values()))>255:raise ReviewError("Missing item loot owner limit.")
                 result={"id":eid,"name":name,**values,"npcDrops":sorted(owners["npc"]),"objectDrops":sorted(owners["gameobject"])}
