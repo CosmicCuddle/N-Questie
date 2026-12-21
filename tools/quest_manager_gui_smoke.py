@@ -26,7 +26,63 @@ def await_review(app):
     assert not app.busy, "Synthetic review timed out"
     app.root.update()
 
+def exercise_layout(app):
+    """Check real mapped widget geometry, including the small-window case."""
+    from tkinter import ttk
+    root = app.root
+    was_withdrawn = root.state() == "withdrawn"
+    root.deiconify()
+    root.update()
+    original_geometry = root.geometry()
+
+    def fits(widget, viewport=None):
+        assert widget.winfo_ismapped(), f"Not mapped: {widget}"
+        label = widget.cget("text") if isinstance(widget, ttk.Button) else str(widget)
+        assert widget.winfo_width() >= widget.winfo_reqwidth(), f"Clipped width: {label}"
+        assert widget.winfo_height() >= widget.winfo_reqheight(), f"Clipped height: {label}"
+        parent = viewport or widget.master
+        x, y = widget.winfo_rootx(), widget.winfo_rooty()
+        assert x >= parent.winfo_rootx() - 1 and y >= parent.winfo_rooty() - 1, f"Clipped origin: {label}"
+        assert x + widget.winfo_width() <= parent.winfo_rootx() + parent.winfo_width() + 1, f"Clipped right edge: {label}"
+        assert y + widget.winfo_height() <= parent.winfo_rooty() + parent.winfo_height() + 1, f"Clipped bottom edge: {label}"
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    try:
+        for width, height in ((1050, 720), tuple(root.minsize())):
+            root.geometry(f"{width}x{height}")
+            app.tabs.select(0)
+            root.update()
+            for button in app.main_actions:
+                fits(button)
+                fits(button, app.tabs.nametowidget(app.tabs.select()))
+            assert app.result_panes.winfo_height() >= 60, "Results have collapsed"
+            app.tabs.select(1)
+            root.update()
+            advanced_buttons = [w for w in descendants(app.advanced_controls) if isinstance(w, ttk.Button)]
+            assert len(advanced_buttons) == 24, "Advanced action missing"
+            for button in advanced_buttons:
+                app.reveal_advanced(button)
+                root.update()
+                fits(button, app.advanced_canvas)
+            app.tabs.select(0)
+            root.update()
+            for button in app.main_actions:
+                fits(button)
+        print("NQ_MANAGER_GUI_LAYOUT_PASS actions=5 advanced=24 sizes=2")
+    finally:
+        app.tabs.select(0)
+        root.geometry(original_geometry)
+        if was_withdrawn:
+            root.withdraw()
+        root.update_idletasks()
+
+
 def exercise(app):
+    exercise_layout(app)
     with tempfile.TemporaryDirectory(prefix="nq-gui-fixture-") as directory:
         folder = Path(directory)
         source = folder / "fixture.sql"
