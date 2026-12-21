@@ -60,7 +60,7 @@ class App:
         panel.pack(fill="both", expand=True)
         # Reserve natural height for controls; only the results region expands.
         panel.columnconfigure(0, weight=1)
-        panel.rowconfigure(4, weight=1)
+        panel.rowconfigure(4, weight=1, minsize=120)
         heading = ttk.Label(panel, text="NAXX Quest Manager", font=("Segoe UI", 20, "bold"))
         heading.grid(row=0, column=0, sticky="w")
         subtitle = ttk.Label(panel, text="Read quests from your world database. Prepare updates locally; no server writes.", wraplength=700)
@@ -101,8 +101,9 @@ class App:
         buttons.pack(fill="x", pady=(8, 4))
         buttons.columnconfigure(0, weight=1)
         buttons.columnconfigure(1, weight=1)
+        buttons.columnconfigure(2, weight=0)
         self.run = ttk.Button(buttons, text="Review selected quests", command=self.start)
-        self.run.grid(row=0, column=1, sticky="ew", padx=(4, 0), pady=(0, 4))
+        self.run.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(4, 0), pady=(0, 4))
         self.direct = ttk.Button(buttons, text="Read database", command=self.start_direct)
         self.direct.grid(row=0, column=0, sticky="ew", padx=(0, 4), pady=(0, 4))
         self.catalogue_button = ttk.Button(advanced,text="Scan catalogue",command=self.start_catalogue)
@@ -110,9 +111,9 @@ class App:
         self.reset_compiler_button=ttk.Button(advanced,text="Forget / change compiler setup",command=self.reset_guided_setup)
         self.reset_compiler_button.pack(fill="x", pady=2)
         self.edit = ttk.Button(buttons, text="Edit selected quest", command=self.edit_selected, state="disabled")
-        self.edit.grid(row=1, column=1, sticky="ew", padx=(4, 0), pady=(0, 4))
+        self.edit.grid(row=1, column=1, sticky="ew", padx=4, pady=(0, 4))
         self.stop = ttk.Button(buttons, text="Cancel", command=self.cancel.set, state="disabled")
-        self.stop.grid(row=2, column=1, sticky="ew", padx=(4, 0))
+        self.stop.grid(row=1, column=2, sticky="ew", padx=(4, 0), pady=(0, 4))
         self.guided_button = ttk.Button(buttons, text="Prepare N-Questie update",
                                         command=self.start_guided, state="disabled")
         self.guided_button.grid(row=1, column=0, sticky="ew", padx=(0, 4), pady=(0, 4))
@@ -187,7 +188,7 @@ class App:
         panel.bind("<Configure>", wrap_labels)
         listing = ttk.Frame(panes)
         panes.add(listing, weight=1)
-        self.tree = ttk.Treeview(listing, columns=("id", "name", "status"), show="headings", height=6, selectmode="browse")
+        self.tree = ttk.Treeview(listing, columns=("id", "name", "status"), show="headings", height=3, selectmode="browse")
         for key, width in (("id", 100), ("name", 400), ("status", 200)):
             self.tree.heading(key, text=key.title())
             self.tree.column(key, width=width)
@@ -201,7 +202,7 @@ class App:
         self.raw_details = tk.BooleanVar(value=False)
         ttk.Checkbutton(detail,text="Show technical data",variable=self.raw_details,command=self.show).pack(anchor="w")
         self.details = tk.Text(detail, wrap="word", bg="#101923", fg="#f2f5f8",
-                               font=("Segoe UI", 12), padx=10, pady=10, state="disabled")
+                               font=("Segoe UI", 12), width=40, height=4, padx=10, pady=10, state="disabled")
         scroll = ttk.Scrollbar(detail, command=self.details.yview)
         self.details.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -236,12 +237,17 @@ class App:
         self.reveal_advanced = reveal_advanced
 
         def minimum_layout():
-            # Natural requested geometry, not a stale selected-tab height.
-            # Allow at least a small results region at the supported minimum.
-            control_height = heading.winfo_reqheight() + subtitle.winfo_reqheight() + tabs.winfo_reqheight()
-            control_width = max(buttons.winfo_reqwidth() + 60, heading.winfo_reqwidth() + 36)
-            root.minsize(max(760, control_width), max(520, control_height + 180))
-        root.after_idle(minimum_layout)
+            # Measure after Tk has processed requested sizes for all children.
+            # Count the status row and all grid padding, and reserve 120 px
+            # for results independently of the text widget's requested size.
+            control_height = sum(widget.winfo_reqheight()
+                                 for widget in (heading, subtitle, tabs, status_label))
+            advanced_width = max(widget.winfo_reqwidth() for widget in advanced.winfo_children())
+            control_width = max(main.winfo_reqwidth() + 40,
+                                heading.winfo_reqwidth() + 36, advanced_width + 80)
+            root.minsize(max(760, control_width), max(520, control_height + 182))
+        root.update_idletasks()
+        minimum_layout()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
 
