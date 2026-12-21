@@ -59,7 +59,11 @@ def exercise_layout(app):
             for button in app.main_actions:
                 fits(button)
                 fits(button, app.tabs.nametowidget(app.tabs.select()))
-            assert app.result_panes.winfo_height() >= 60, "Results have collapsed"
+            height_actual = app.result_panes.winfo_height()
+            print(f"NQ_MANAGER_GUI_GEOMETRY target={width}x{height} actual={root.winfo_width()}x{root.winfo_height()} "
+                  f"minimum={root.minsize()} tabs={app.tabs.winfo_height()} results={height_actual}", flush=True)
+            assert height_actual >= 60, "Results have collapsed"
+            assert app.result_panes.winfo_rooty() + height_actual <= root.winfo_rooty() + root.winfo_height(), "Results extend outside window"
             app.tabs.select(1)
             root.update()
             advanced_buttons = [w for w in descendants(app.advanced_controls) if isinstance(w, ttk.Button)]
