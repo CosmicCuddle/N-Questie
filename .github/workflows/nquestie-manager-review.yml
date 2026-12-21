@@ -21,6 +21,10 @@ jobs:
       - name: Verify GUI imports
         run: python -c "import sys; sys.path.insert(0, 'tools'); import quest_manager"
 
+      - name: Verify real Windows widget layout and synthetic GUI workflow
+        if: github.ref == 'refs/heads/feat/nq-stage5-windows-layout'
+        run: python tools/quest_manager.py --smoke-test
+
       - name: Build isolated Windows x64 executable
         if: github.ref == 'refs/heads/dev/nquestie-fresh-start-2026-12-18'
         shell: pwsh
