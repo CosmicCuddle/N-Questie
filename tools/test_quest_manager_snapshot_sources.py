@@ -59,7 +59,24 @@ class OfflineSourceTests(unittest.TestCase):
             self.assertEqual(combined[0]["conditionEvidence"]["rows"][0]["progressionQuestId"],66001)
             self.assertIn({"type":"item","id":9},combined[0]["relationships"]["starts"])
             self.assertEqual({(x["type"],x["id"]) for x in combined[0]["dependencies"]},set(entities))
-            basic=review_snapshot([101],path,discover_chain=False,collect_sources=False)[0]
+            from test_quest_manager_coordinates import fixture as dbc_fixture
+            dbc=Path(folder)/"WorldMapArea.dbc"
+            data=dbc_fixture([(1,0,5,0,100,-100,200,0,-1,0,0)])
+            dbc.write_bytes(data)
+            mapped=review_snapshot([101,66001],path,collect_sources=True,map_dbc=dbc)
+            npc=next(x for x in mapped[0]["dependencies"] if x["type"]=="npc")
+            spawn=npc["spawns"][0]
+            self.assertEqual(spawn["coordinateStatus"],"candidate")
+            self.assertEqual(spawn["availability"],"unverified")
+            self.assertEqual(spawn["mapCandidates"][0]["areaId"],5)
+            self.assertEqual(mapped[0]["mapEvidence"]["status"],"Candidate area rectangles only")
+            self.assertNotIn("mapEvidence",mapped[1])
+            self.assertEqual(dbc.read_bytes(),data)
+            dbc.write_bytes(b"invalid")
+            with self.assertRaisesRegex(ReviewError,"WorldMapArea"):
+                review_snapshot([101],path,collect_sources=True,map_dbc=dbc)
+            basic=review_snapshot([101],path,discover_chain=False,collect_sources=False,map_dbc=dbc)[0]
+            self.assertNotIn("mapEvidence",basic)
             self.assertNotIn("dependencies",basic)
             self.assertNotIn("chainEvidence",basic)
             self.assertEqual(path.read_bytes(),before)
