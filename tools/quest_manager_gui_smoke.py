@@ -16,7 +16,7 @@ def fixture():
     return (insert("quest_template", QUEST_FIELDS, {"ID": 2002, "LogTitle": "Synthetic quest",
                   "LogDescription": "Fixture only", "MinLevel": 1, "QuestLevel": 1,
                   "RequiredItemId1": 7, "RequiredItemCount1": 2})
-            + insert("quest_template_addon", ADDON_FIELDS, {"ID": 2002}))
+            + insert("quest_template_addon", ADDON_FIELDS+("BreadcrumbForQuestId",), {"ID": 2002}))
 
 def await_review(app):
     deadline = time.monotonic()+8
@@ -98,6 +98,7 @@ def exercise(app):
         await_review(app)
         assert len(app.records) == 2 and app.records[0]["status"] == "Review required"
         assert app.records[1]["status"] == "Excluded"
+        assert app.offline_links.get() and app.records[0]["chainEvidence"]["seed"]
         app.tree.selection_set("0")
         app.show()
         assert str(app.edit.cget("state")) == "normal"
