@@ -131,7 +131,7 @@ def attach(records,seeds,edges):
             "eligibility":"unverified","limitations":"Exclusive groups, scripts and conditions not traversed; missing records are unknown."}
     return records
 
-def review_snapshot(seeds,path,cancelled=lambda: False):
+def review_snapshot(seeds,path,cancelled=lambda: False,*,discover_chain=True,collect_sources=False):
     """Review discovered IDs against the same local export.
 
     Reject a changed file rather than combining evidence from two revisions.
@@ -145,12 +145,22 @@ def review_snapshot(seeds,path,cancelled=lambda: False):
         return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
     try:
         before=identity()
-        ids,edges=discover_snapshot(seeds,source,cancelled)
+        ids,edges=discover_snapshot(seeds,source,cancelled) if discover_chain else (sorted(set(seeds)),[])
         records=preview(ids,*read_snapshot(source,ids,cancelled))
+        if collect_sources:
+            from quest_manager_snapshot_sources import reader
+            from quest_manager_dependencies import collect
+            from quest_manager_conditions import collect_conditions
+            query=reader(source,cancelled)
+            collect(records,query)
+            collect_conditions(records,query)
+            for record in records:
+                if record["status"]=="Review required":
+                    record["issues"].append("Supporting sources read from a historical offline export; current realm state and eligibility remain unverified.")
         if identity()!=before:
             raise ReviewError("World export changed during review. Choose a stable backup.")
         if cancelled(): raise ReviewError("Import cancelled. Previous review retained.")
-        return attach(records,seeds,edges)
+        return attach(records,seeds,edges) if discover_chain else records
     except ReviewError:
         raise
     except (OSError,ValueError,KeyError,TypeError,OverflowError):
