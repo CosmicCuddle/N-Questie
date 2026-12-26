@@ -2,8 +2,8 @@
 
 Only their fixed SELECT shapes are recognised. SQL text from the export is
 parsed as data, never executed. No connection, temporary SQL database or
-private snapshot extraction. Each lookup streams the export; performance on
-large real backups must be measured before enabling this in the GUI.
+private snapshot extraction. A bounded in-memory projection is built once per review; no private data
+is retained on disk. Real-backup performance still requires measurement.
 """
 import re
 from export_world_quests import HEADER, parse_row, sql_lines
@@ -71,37 +71,76 @@ def lookup_spec(sql,params):
     if offset!=len(params): raise ReviewError("Invalid lookup parameters.")
     return table,fields,groups
 
+MAX_INDEX_ROWS=750000
+MAX_TEXT_CHARS=32000000
+
 def reader(path,cancelled=lambda: False):
-    def query(sql,params):
-        table,fields,groups=lookup_spec(sql,params)
-        keys={key for group in groups for key,_ in group}
-        required=set(fields)|keys
-        active=False;seen=False;columns=[];rows=[]
+    """Lazily project supporting tables once, then reuse their compact rows."""
+    cache=None
+    def check_cancel():
+        if cancelled(): raise ReviewError("Import cancelled. Previous review retained.")
+
+    def load():
+        tables={}
+        active=None;columns=[];projection=();legacy=False
+        count=0;text_chars=0
         try:
             for line in sql_lines(path):
-                if cancelled(): raise ReviewError("Import cancelled. Previous review retained.")
+                check_cancel()
                 if line.startswith("INSERT INTO "):
                     header=HEADER.fullmatch(line.rstrip("\r\n"))
-                    active=bool(header and header[1]==table)
-                    if active:
-                        columns=[c.strip().strip(chr(96)) for c in header[2].split(",")]
-                        if len(columns)!=len(set(columns)) or not required.issubset(columns):
-                            raise ReviewError("Incomplete offline dependency schema: "+table)
-                        seen=True
+                    active=header[1] if header and header[1] in FIELDS else None
+                    if not active: continue
+                    columns=[c.strip().strip(chr(96)) for c in header[2].split(",")]
+                    if len(columns)!=len(set(columns)):
+                        raise ReviewError("Duplicate offline dependency column: "+active)
+                    # Older AzerothCore exports have one creature entry
+                    # instead of the current three alternative entries.
+                    modern={"id1","id2","id3"}
+                    legacy=active=="creature" and "id" in columns and not modern.intersection(columns)
+                    available=set(columns)&FIELDS[active]
+                    if legacy: available.update(modern)
+                    projection=tuple(sorted(available))
+                    if active not in tables: tables[active]=(projection,[])
+                    elif tables[active][0]!=projection:
+                        raise ReviewError("Inconsistent offline dependency schema: "+active)
                     continue
                 if not active or not line.lstrip().startswith("("): continue
                 raw=parse_row(line,columns)
-                if all(any(int(raw[key]) in values for key,values in group) for group in groups):
-                    result={k:(raw[k] if k in TEXT else float(raw[k]) if k in FLOAT else int(raw[k])) for k in fields}
-                    rows.append(result)
-                    if len(rows)>MAX_ROWS:
-                        raise ReviewError("Too many offline dependency rows. Select fewer quests.")
-                if line.rstrip().endswith(";"): active=False
+                if legacy: raw.update(id1=raw["id"],id2="0",id3="0")
+                values=tuple(raw[k] if k in TEXT else float(raw[k]) if k in FLOAT else int(raw[k]) for k in projection)
+                text_chars+=sum(len(v) for k,v in zip(projection,values) if k in TEXT)
+                count+=1
+                if count>MAX_INDEX_ROWS or text_chars>MAX_TEXT_CHARS:
+                    raise ReviewError("Offline source index exceeds safety limit.")
+                tables[active][1].append(values)
+                if line.rstrip().endswith(";"): active=None
         except ReviewError:
             raise
         except (OSError,ValueError,KeyError,TypeError,OverflowError):
-            raise ReviewError("Unable to parse offline dependency evidence: "+table) from None
-        if not seen:
+            raise ReviewError("Unable to parse offline dependency evidence.") from None
+        return tables
+
+    def query(sql,params):
+        nonlocal cache
+        table,fields,groups=lookup_spec(sql,params)
+        check_cancel()
+        if cache is None: cache=load()
+        if table not in cache:
             raise ReviewError("Offline dependency table not observed: "+table)
+        columns,raw_rows=cache[table]
+        positions={k:i for i,k in enumerate(columns)}
+        keys={key for group in groups for key,_ in group}
+        if not (set(fields)|keys).issubset(positions):
+            raise ReviewError("Incomplete offline dependency schema: "+table)
+        predicates=[[(positions[k],values) for k,values in group] for group in groups]
+        result_positions=[positions[k] for k in fields]
+        rows=[]
+        for raw in raw_rows:
+            check_cancel()
+            if all(any(raw[i] in values for i,values in group) for group in predicates):
+                rows.append(dict(zip(fields,(raw[i] for i in result_positions))))
+                if len(rows)>MAX_ROWS:
+                    raise ReviewError("Too many offline dependency rows. Select fewer quests.")
         return rows
     return query
