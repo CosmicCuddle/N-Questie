@@ -8,7 +8,8 @@ from quest_manager_snapshot_sources import reader, lookup_spec
 from quest_manager_dependencies import collect, NPC_FIELDS, ITEM_FIELDS, SPAWN_FIELDS
 from quest_manager_conditions import collect_conditions, FIELDS as CONDITION_FIELDS
 from quest_manager_loot import FIELDS as LOOT_FIELDS
-from quest_manager_review import ReviewError
+from quest_manager_review import ReviewError, QUEST_FIELDS, ADDON_FIELDS
+from quest_manager_chains import review_snapshot
 from test_quest_manager_dependencies import record
 
 def section(table,fields,rows):
@@ -31,6 +32,10 @@ class OfflineSourceTests(unittest.TestCase):
         source+=section("creature",SPAWN_FIELDS+("id1","id2","id3"),[dict(guid=1,id1=5,id2=7,position_x=1.5,phaseMask=1,spawnMask=1)])
         source+=section("gameobject",SPAWN_FIELDS+("id",),[dict(guid=1,id=7)])
         source+=section("conditions",CONDITION_FIELDS,[dict(SourceTypeOrReferenceId=19,SourceEntry=101,ConditionTypeOrReference=8,ConditionValue1=66001,ScriptName="")])
+        source+=section("quest_template",QUEST_FIELDS,[dict(ID=101,LogTitle="Internal fixture",LogDescription="Test only",StartItem=8,RequiredNpcOrGo1=7,RequiredNpcOrGoCount1=1,RequiredNpcOrGo2=-7,RequiredNpcOrGoCount2=1,RequiredItemId1=7,RequiredItemCount1=1)])
+        source+=section("quest_template_addon",ADDON_FIELDS+("BreadcrumbForQuestId",),[dict(ID=101)])
+        source+=section("creature_queststarter",("id","quest"),[dict(id=7,quest=101)])
+        source+=section("creature_questender",("id","quest"),[dict(id=7,quest=101)])
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"internal.zip"
             with zipfile.ZipFile(path,"w") as z:
@@ -47,6 +52,16 @@ class OfflineSourceTests(unittest.TestCase):
             item=next(x for x in result["lootEvidence"] if x["item"]==7)
             self.assertEqual(item["candidates"][0]["owner"],{"type":"npc","id":7})
             self.assertEqual(result["conditionEvidence"]["rows"][0]["progressionQuestId"],66001)
+            combined=review_snapshot([101,66001],path,collect_sources=True)
+            self.assertEqual([r["id"] for r in combined],[101,66001])
+            self.assertEqual(combined[1]["status"],"Excluded")
+            self.assertTrue(combined[0]["chainEvidence"]["seed"])
+            self.assertEqual(combined[0]["conditionEvidence"]["rows"][0]["progressionQuestId"],66001)
+            self.assertIn({"type":"item","id":9},combined[0]["relationships"]["starts"])
+            self.assertEqual({(x["type"],x["id"]) for x in combined[0]["dependencies"]},set(entities))
+            basic=review_snapshot([101],path,discover_chain=False,collect_sources=False)[0]
+            self.assertNotIn("dependencies",basic)
+            self.assertNotIn("chainEvidence",basic)
             self.assertEqual(path.read_bytes(),before)
             with self.assertRaisesRegex(ReviewError,"cancelled"):
                 reader(path,lambda:True)("SELECT `entry` FROM item_template WHERE (entry IN (%s)) LIMIT 2001",(7,))
