@@ -131,7 +131,7 @@ def attach(records,seeds,edges):
             "eligibility":"unverified","limitations":"Exclusive groups, scripts and conditions not traversed; missing records are unknown."}
     return records
 
-def review_snapshot(seeds,path,cancelled=lambda: False,*,discover_chain=True,collect_sources=False):
+def review_snapshot(seeds,path,cancelled=lambda: False,*,discover_chain=True,collect_sources=False,map_dbc=None):
     """Review discovered IDs against the same local export.
 
     Reject a changed file rather than combining evidence from two revisions.
@@ -157,6 +157,9 @@ def review_snapshot(seeds,path,cancelled=lambda: False,*,discover_chain=True,col
             for record in records:
                 if record["status"]=="Review required":
                     record["issues"].append("Supporting sources read from a historical offline export; current realm state and eligibility remain unverified.")
+        if map_dbc and collect_sources:
+            from quest_manager_coordinates import attach as attach_map_evidence
+            attach_map_evidence(records,map_dbc,cancelled)
         if identity()!=before:
             raise ReviewError("World export changed during review. Choose a stable backup.")
         if cancelled(): raise ReviewError("Import cancelled. Previous review retained.")
