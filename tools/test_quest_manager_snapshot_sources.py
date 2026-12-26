@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -49,6 +50,30 @@ class OfflineSourceTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),before)
             with self.assertRaisesRegex(ReviewError,"cancelled"):
                 reader(path,lambda:True)("SELECT `entry` FROM item_template WHERE (entry IN (%s)) LIMIT 2001",(7,))
+    def test_legacy_creature_and_single_index_pass(self):
+        from export_world_quests import sql_lines
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"internal.zip"
+            source=section("creature",SPAWN_FIELDS+("id",),[dict(guid=1,id=7,position_x=1.5)])
+            source+=section("item_template",ITEM_FIELDS,[dict(entry=7,name="Item")])
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("internal.sql",source)
+            before=path.read_bytes()
+            with patch("quest_manager_snapshot_sources.sql_lines", wraps=sql_lines) as stream:
+                query=reader(path)
+                rows=query("SELECT `guid`,`id1`,`id2`,`id3` FROM creature WHERE (id1 IN (%s) OR id2 IN (%s) OR id3 IN (%s)) LIMIT 2001",(7,7,7))
+                self.assertEqual(rows,[{"guid":1,"id1":7,"id2":0,"id3":0}])
+                self.assertEqual(query("SELECT `entry` FROM item_template WHERE (entry IN (%s)) LIMIT 2001",(7,)),[{"entry":7}])
+                self.assertEqual(stream.call_count,1)
+            self.assertEqual(path.read_bytes(),before)
+            with patch("quest_manager_snapshot_sources.MAX_INDEX_ROWS",1):
+                with self.assertRaisesRegex(ReviewError,"index exceeds"):
+                    reader(path)("SELECT `entry` FROM item_template WHERE (entry IN (%s)) LIMIT 2001",(7,))
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("internal.sql",section("creature",SPAWN_FIELDS+("id","id1"),[dict(guid=1,id=7,id1=7)]))
+            with self.assertRaisesRegex(ReviewError,"schema"):
+                reader(path)("SELECT `id2` FROM creature WHERE (id1 IN (%s)) LIMIT 2001",(7,))
+
     def test_missing_and_unsupported(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"internal.zip"
