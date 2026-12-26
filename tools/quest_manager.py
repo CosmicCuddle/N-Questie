@@ -49,6 +49,8 @@ class App:
         self.ids = tk.StringVar()
         self.offline_links = tk.BooleanVar(value=True)
         self.offline_sources = tk.BooleanVar(value=True)
+        self.offline_map_path = ""
+        self.offline_map_label = tk.StringVar(value="Map DBC: optional")
         self.status = tk.StringVar(value="Enter quest IDs, then read your world database or choose an offline export.")
         style = ttk.Style(root)
         style.theme_use("clam")
@@ -102,8 +104,12 @@ class App:
         ttk.Entry(main, textvariable=self.ids).pack(fill="x")
         options = ttk.Frame(main)
         options.pack(fill="x", pady=(4, 0))
-        ttk.Checkbutton(options, text="Include linked quests", variable=self.offline_links).pack(side="left")
-        ttk.Checkbutton(options, text="Collect supporting data", variable=self.offline_sources).pack(side="left", padx=(12, 0))
+        self.offline_link_check = ttk.Checkbutton(options, text="Include linked quests", variable=self.offline_links)
+        self.offline_link_check.pack(side="left")
+        self.offline_source_check = ttk.Checkbutton(options, text="Collect supporting data", variable=self.offline_sources)
+        self.offline_source_check.pack(side="left", padx=(12, 0))
+        self.offline_map_button = ttk.Button(options, textvariable=self.offline_map_label, command=self.choose_offline_map)
+        self.offline_map_button.pack(side="right", padx=(8, 0))
         buttons = ttk.Frame(main)
         buttons.pack(fill="x", pady=(8, 4))
         buttons.columnconfigure(0, weight=1)
@@ -263,6 +269,22 @@ class App:
         if chosen:
             self.path.set(chosen)
 
+    def choose_offline_map(self):
+        if self.busy:
+            return
+        if self.offline_map_path:
+            choice = messagebox.askyesnocancel("Offline map data", "Choose a different WorldMapArea.dbc?\nYes: choose another file.\nNo: clear the map selection.", parent=self.root)
+            if choice is None:
+                return
+            if not choice:
+                self.offline_map_path = ""
+                self.offline_map_label.set("Map DBC: optional")
+                return
+        chosen = filedialog.askopenfilename(parent=self.root, title="Choose matching local WorldMapArea.dbc", filetypes=[("Client DBC", "*.dbc")])
+        if chosen:
+            self.offline_map_path = chosen
+            self.offline_map_label.set("Map DBC: selected")
+
     def start(self):
         if self.busy:
             return
@@ -276,9 +298,10 @@ class App:
             return
         follow_links = self.offline_links.get()
         collect_sources = self.offline_sources.get()
+        map_dbc = self.offline_map_path if collect_sources else None
         if self.confirm_replace():
             self.launch(lambda: review_linked_snapshot(ids, path, self.cancel.is_set,
-                discover_chain=follow_links, collect_sources=collect_sources))
+                discover_chain=follow_links, collect_sources=collect_sources, map_dbc=map_dbc))
 
     def start_catalogue(self):
         if self.busy: return
