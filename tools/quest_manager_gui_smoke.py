@@ -59,6 +59,8 @@ def exercise_layout(app):
             for button in app.main_actions:
                 fits(button)
                 fits(button, app.tabs.nametowidget(app.tabs.select()))
+            for control in (app.offline_link_check,app.offline_source_check,app.offline_map_button):
+                fits(control,app.tabs.nametowidget(app.tabs.select()))
             height_actual = app.result_panes.winfo_height()
             print(f"NQ_MANAGER_GUI_GEOMETRY target={width}x{height} actual={root.winfo_width()}x{root.winfo_height()} "
                   f"minimum={root.minsize()} tabs={app.tabs.winfo_height()} results={height_actual}", flush=True)
@@ -95,6 +97,15 @@ def exercise(app):
         app.path.set(str(source))
         app.ids.set("2002, 66001")
         assert app.offline_sources.get()
+        with patch("tkinter.filedialog.askopenfilename",return_value=str(folder/"WorldMapArea.dbc")):
+            app.offline_map_button.invoke()
+        assert app.offline_map_label.get()=="Map DBC: selected"
+        with patch("tkinter.messagebox.askyesnocancel",return_value=None):
+            app.offline_map_button.invoke()
+        assert app.offline_map_path==str(folder/"WorldMapArea.dbc")
+        with patch("tkinter.messagebox.askyesnocancel",return_value=False):
+            app.offline_map_button.invoke()
+        assert not app.offline_map_path and app.offline_map_label.get()=="Map DBC: optional"
         # This fixture intentionally contains only quest rows. Enhanced
         # import must refuse missing source tables rather than silently
         # claim complete evidence. Then exercise explicit basic mode.
