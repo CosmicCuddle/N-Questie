@@ -1,0 +1,73 @@
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from quest_manager_snapshot_sources import reader, lookup_spec
+from quest_manager_dependencies import collect, NPC_FIELDS, ITEM_FIELDS, SPAWN_FIELDS
+from quest_manager_conditions import collect_conditions, FIELDS as CONDITION_FIELDS
+from quest_manager_loot import FIELDS as LOOT_FIELDS
+from quest_manager_review import ReviewError
+from test_quest_manager_dependencies import record
+
+def section(table,fields,rows):
+    def value(v):
+        return chr(39)+v+chr(39) if isinstance(v,str) else str(v)
+    columns=",".join(chr(96)+key+chr(96) for key in fields)
+    tuples=[ "("+",".join(value(row.get(key,0)) for key in fields)+")" for row in rows ]
+    return "INSERT INTO "+chr(96)+table+chr(96)+" ("+columns+") VALUES\n"+",\n".join(tuples)+";\n"
+
+class OfflineSourceTests(unittest.TestCase):
+    def test_collect_real_internal_zip(self):
+        # Fixture remains inside a disposable test directory.
+        loot=dict(Entry=12,Item=7,Chance=20,MinCount=1,MaxCount=1)
+        source=section("creature_loot_template",LOOT_FIELDS,[loot])
+        for table in ("gameobject_loot_template","reference_loot_template"):
+            source+=section(table,LOOT_FIELDS,[dict(loot,Entry=88,Item=99)])
+        source+=section("creature_template",NPC_FIELDS,[dict(entry=7,name="NPC",lootid=12,minlevel=10,maxlevel=12,faction=35)])
+        source+=section("gameobject_template",("entry","name","type","Data1"),[dict(entry=7,name="Object",type=3,Data1=13)])
+        source+=section("item_template",ITEM_FIELDS,[dict(entry=i,name="Item",startquest=101 if i==9 else 0) for i in (7,8,9)])
+        source+=section("creature",SPAWN_FIELDS+("id1","id2","id3"),[dict(guid=1,id1=5,id2=7,position_x=1.5,phaseMask=1,spawnMask=1)])
+        source+=section("gameobject",SPAWN_FIELDS+("id",),[dict(guid=1,id=7)])
+        source+=section("conditions",CONDITION_FIELDS,[dict(SourceTypeOrReferenceId=19,SourceEntry=101,ConditionTypeOrReference=8,ConditionValue1=66001,ScriptName="")])
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"internal.zip"
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("internal.sql",source)
+            before=path.read_bytes()
+            query=reader(path)
+            records=collect([record()],query)
+            collect_conditions(records,query)
+            result=records[0]
+            entities={(x["type"],x["id"]):x for x in result["dependencies"]}
+            self.assertEqual(set(entities),{("npc",7),("gameobject",7),("item",7),("item",8),("item",9)})
+            self.assertEqual(entities["npc",7]["spawns"][0]["raw"]["position_x"],1.5)
+            self.assertIn({"type":"item","id":9},result["relationships"]["starts"])
+            item=next(x for x in result["lootEvidence"] if x["item"]==7)
+            self.assertEqual(item["candidates"][0]["owner"],{"type":"npc","id":7})
+            self.assertEqual(result["conditionEvidence"]["rows"][0]["progressionQuestId"],66001)
+            self.assertEqual(path.read_bytes(),before)
+            with self.assertRaisesRegex(ReviewError,"cancelled"):
+                reader(path,lambda:True)("SELECT `entry` FROM item_template WHERE (entry IN (%s)) LIMIT 2001",(7,))
+    def test_missing_and_unsupported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"internal.zip"
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("internal.sql",section("item_template",("entry",),[{"entry":7}]))
+            query=reader(path)
+            with self.assertRaisesRegex(ReviewError,"schema"):
+                query("SELECT `entry`,`name` FROM item_template WHERE (entry IN (%s)) LIMIT 2001",(7,))
+            with self.assertRaisesRegex(ReviewError,"not observed"):
+                query("SELECT `entry` FROM creature_template WHERE (entry IN (%s)) LIMIT 2001",(7,))
+        for sql,params in (
+            ("SELECT `entry` FROM item_template WHERE entry IN (%s) LIMIT 2001",(7,8)),
+            ("SELECT `password` FROM item_template WHERE entry IN (%s) LIMIT 2001",(7,)),
+            ("SELECT `entry` FROM characters WHERE entry IN (%s) LIMIT 2001",(7,)),
+            ("SELECT `entry` FROM item_template WHERE entry IN (%s) LIMIT 2001; SELECT 1",(7,)),
+            ("SELECT `entry` FROM item_template WHERE entry IN (%s) LIMIT 2001",("7",)),
+        ):
+            with self.assertRaises(ReviewError):
+                lookup_spec(sql,params)
+
+if __name__=="__main__":
+    unittest.main()
