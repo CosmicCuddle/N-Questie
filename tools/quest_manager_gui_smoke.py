@@ -94,6 +94,14 @@ def exercise(app):
         before = source.read_bytes()
         app.path.set(str(source))
         app.ids.set("2002, 66001")
+        assert app.offline_sources.get()
+        # This fixture intentionally contains only quest rows. Enhanced
+        # import must refuse missing source tables rather than silently
+        # claim complete evidence. Then exercise explicit basic mode.
+        app.run.invoke()
+        await_review(app)
+        assert not app.records and "not observed" in app.status.get()
+        app.offline_sources.set(False)
         app.run.invoke()
         await_review(app)
         assert len(app.records) == 2 and app.records[0]["status"] == "Review required"
