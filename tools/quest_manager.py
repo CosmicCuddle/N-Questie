@@ -48,6 +48,7 @@ class App:
         self.path = tk.StringVar()
         self.ids = tk.StringVar()
         self.offline_links = tk.BooleanVar(value=True)
+        self.offline_sources = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value="Enter quest IDs, then read your world database or choose an offline export.")
         style = ttk.Style(root)
         style.theme_use("clam")
@@ -99,7 +100,10 @@ class App:
         ttk.Button(file_row, text="Choose export", command=self.choose).pack(side="left", padx=(8, 0))
         ttk.Label(main, text="Quest IDs or ranges (paste up to 100)").pack(anchor="w", pady=(12, 2))
         ttk.Entry(main, textvariable=self.ids).pack(fill="x")
-        ttk.Checkbutton(main, text="Include linked quests from backup", variable=self.offline_links).pack(anchor="w", pady=(4, 0))
+        options = ttk.Frame(main)
+        options.pack(fill="x", pady=(4, 0))
+        ttk.Checkbutton(options, text="Include linked quests", variable=self.offline_links).pack(side="left")
+        ttk.Checkbutton(options, text="Collect supporting data", variable=self.offline_sources).pack(side="left", padx=(12, 0))
         buttons = ttk.Frame(main)
         buttons.pack(fill="x", pady=(8, 4))
         buttons.columnconfigure(0, weight=1)
@@ -271,11 +275,10 @@ class App:
             self.status.set(str(error))
             return
         follow_links = self.offline_links.get()
+        collect_sources = self.offline_sources.get()
         if self.confirm_replace():
-            if follow_links:
-                self.launch(lambda: review_linked_snapshot(ids, path, self.cancel.is_set))
-            else:
-                self.launch(lambda: preview(ids, *read_snapshot(path, ids, self.cancel.is_set)))
+            self.launch(lambda: review_linked_snapshot(ids, path, self.cancel.is_set,
+                discover_chain=follow_links, collect_sources=collect_sources))
 
     def start_catalogue(self):
         if self.busy: return
