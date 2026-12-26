@@ -1,5 +1,8 @@
 import unittest
-from quest_manager_chains import discover,attach,FIELDS
+import tempfile
+import zipfile
+from pathlib import Path
+from quest_manager_chains import discover,attach,FIELDS,discover_snapshot
 from quest_manager_review import ReviewError
 
 class ChainTests(unittest.TestCase):
@@ -40,3 +43,48 @@ class ChainTests(unittest.TestCase):
             discover([100],query)
     def test_excluded_only_no_query(self):
         self.assertEqual(discover([66001],lambda *_:self.fail("Unexpected query")),([66001],[]))
+
+    def test_snapshot_chain_parity_and_protection(self):
+        # Internal disposable archive; never distributed or executed as SQL.
+        query,_=self.fixture()
+        def section(table,rows):
+            fields=("ID",*FIELDS[table])
+            columns=",".join(chr(96)+f+chr(96) for f in fields)
+            values=[ "(" + ",".join(str(r[f]) for f in fields) + ")" for r in rows ]
+            return "INSERT INTO "+chr(96)+table+chr(96)+" ("+columns+") VALUES\n"+",\n".join(values)+";\n"
+        quests=[{"ID":100,"RewardNextQuest":101},{"ID":101,"RewardNextQuest":0},{"ID":102,"RewardNextQuest":0}]
+        addons=[{"ID":100,"PrevQuestID":0,"NextQuestID":0,"BreadcrumbForQuestId":0},
+                {"ID":101,"PrevQuestID":-100,"NextQuestID":102,"BreadcrumbForQuestId":0},
+                {"ID":102,"PrevQuestID":101,"NextQuestID":100,"BreadcrumbForQuestId":0},
+                {"ID":103,"PrevQuestID":0,"NextQuestID":0,"BreadcrumbForQuestId":101},
+                {"ID":66001,"PrevQuestID":102,"NextQuestID":999,"BreadcrumbForQuestId":0}]
+        content=section("quest_template",quests)+section("quest_template_addon",addons)
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"snapshot.zip"
+            with zipfile.ZipFile(path,"w") as archive:
+                archive.writestr("internal.sql",content)
+            before=path.read_bytes()
+            self.assertEqual(discover_snapshot([101],path),discover([101],query))
+            self.assertEqual(path.read_bytes(),before)
+            with self.assertRaisesRegex(ReviewError,"cancelled"):
+                discover_snapshot([101],path,lambda: True)
+            self.assertEqual(discover_snapshot([66001],path),([66001],[]))
+            with zipfile.ZipFile(path,"w") as archive:
+                archive.writestr("internal.sql",section("quest_template",quests))
+            with self.assertRaisesRegex(ReviewError,"tables not observed"):
+                discover_snapshot([101],path)
+            with zipfile.ZipFile(path,"w") as archive:
+                archive.writestr("internal.sql",content+section("quest_template",quests))
+            with self.assertRaisesRegex(ReviewError,"duplicate"):
+                discover_snapshot([101],path)
+
+    def test_snapshot_chain_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"snapshot.zip"
+            content="INSERT INTO `quest_template` (`ID`,`RewardNextQuest`) VALUES\n"+",\n".join(
+                f"({q},100)" for q in range(200,301))+";\n"
+            content+="INSERT INTO `quest_template_addon` (`ID`,`PrevQuestID`,`NextQuestID`,`BreadcrumbForQuestId`) VALUES\n(100,0,0,0);\n"
+            with zipfile.ZipFile(path,"w") as archive:
+                archive.writestr("internal.sql",content)
+            with self.assertRaisesRegex(ReviewError,"exceeds 100"):
+                discover_snapshot([100],path)

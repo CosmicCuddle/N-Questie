@@ -22,7 +22,7 @@ jobs:
         run: python -c "import sys; sys.path.insert(0, 'tools'); import quest_manager"
 
       - name: Verify real Windows widget layout and synthetic GUI workflow
-        if: github.ref == 'refs/heads/feat/nq-stage5-windows-layout'
+        if: github.ref == 'refs/heads/feat/nq-stage5-windows-layout' || github.ref == 'refs/heads/feat/nq-stage5-offline-chains'
         run: python tools/quest_manager.py --smoke-test
 
       - name: Build isolated Windows x64 executable

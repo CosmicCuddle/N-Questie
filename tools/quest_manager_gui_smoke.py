@@ -16,7 +16,7 @@ def fixture():
     return (insert("quest_template", QUEST_FIELDS, {"ID": 2002, "LogTitle": "Synthetic quest",
                   "LogDescription": "Fixture only", "MinLevel": 1, "QuestLevel": 1,
                   "RequiredItemId1": 7, "RequiredItemCount1": 2})
-            + insert("quest_template_addon", ADDON_FIELDS, {"ID": 2002}))
+            + insert("quest_template_addon", ADDON_FIELDS+("BreadcrumbForQuestId",), {"ID": 2002}))
 
 def await_review(app):
     deadline = time.monotonic()+8
@@ -59,6 +59,8 @@ def exercise_layout(app):
             for button in app.main_actions:
                 fits(button)
                 fits(button, app.tabs.nametowidget(app.tabs.select()))
+            for control in (app.offline_link_check,app.offline_source_check,app.offline_map_button):
+                fits(control,app.tabs.nametowidget(app.tabs.select()))
             height_actual = app.result_panes.winfo_height()
             print(f"NQ_MANAGER_GUI_GEOMETRY target={width}x{height} actual={root.winfo_width()}x{root.winfo_height()} "
                   f"minimum={root.minsize()} tabs={app.tabs.winfo_height()} results={height_actual}", flush=True)
@@ -94,10 +96,28 @@ def exercise(app):
         before = source.read_bytes()
         app.path.set(str(source))
         app.ids.set("2002, 66001")
+        assert app.offline_sources.get()
+        with patch("tkinter.filedialog.askopenfilename",return_value=str(folder/"WorldMapArea.dbc")):
+            app.offline_map_button.invoke()
+        assert app.offline_map_label.get()=="Map DBC: selected"
+        with patch("tkinter.messagebox.askyesnocancel",return_value=None):
+            app.offline_map_button.invoke()
+        assert app.offline_map_path==str(folder/"WorldMapArea.dbc")
+        with patch("tkinter.messagebox.askyesnocancel",return_value=False):
+            app.offline_map_button.invoke()
+        assert not app.offline_map_path and app.offline_map_label.get()=="Map DBC: optional"
+        # This fixture intentionally contains only quest rows. Enhanced
+        # import must refuse missing source tables rather than silently
+        # claim complete evidence. Then exercise explicit basic mode.
+        app.run.invoke()
+        await_review(app)
+        assert not app.records and "not observed" in app.status.get()
+        app.offline_sources.set(False)
         app.run.invoke()
         await_review(app)
         assert len(app.records) == 2 and app.records[0]["status"] == "Review required"
         assert app.records[1]["status"] == "Excluded"
+        assert app.offline_links.get() and app.records[0]["chainEvidence"]["seed"]
         app.tree.selection_set("0")
         app.show()
         assert str(app.edit.cget("state")) == "normal"

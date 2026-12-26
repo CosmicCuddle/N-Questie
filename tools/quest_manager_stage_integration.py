@@ -273,5 +273,7 @@ def main(log):
         print("NQ_MANAGER_RECEIPT_BOUND_COMPILER_PASS")
         workspace.cleanup()
         assert not Path(workspace.name).exists()
+        from quest_manager_snapshot_integration import exercise as exercise_snapshot
+        exercise_snapshot(root,portable_prepare,portable_compile)
 
 if __name__=="__main__": main(sys.argv[1])
