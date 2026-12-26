@@ -130,3 +130,28 @@ def attach(records,seeds,edges):
                       "protectedEndpoint":q in EXCLUDED or abs(v) in EXCLUDED} for q,field,v in edges if qid in (q,abs(v))],
             "eligibility":"unverified","limitations":"Exclusive groups, scripts and conditions not traversed; missing records are unknown."}
     return records
+
+def review_snapshot(seeds,path,cancelled=lambda: False):
+    """Review discovered IDs against the same local export.
+
+    Reject a changed file rather than combining evidence from two revisions.
+    Metadata checks detect ordinary replacement/editing, not malicious races.
+    """
+    from pathlib import Path
+    from quest_manager_review import read_snapshot, preview
+    source=Path(path)
+    def identity():
+        st=source.stat()
+        return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    try:
+        before=identity()
+        ids,edges=discover_snapshot(seeds,source,cancelled)
+        records=preview(ids,*read_snapshot(source,ids,cancelled))
+        if identity()!=before:
+            raise ReviewError("World export changed during review. Choose a stable backup.")
+        if cancelled(): raise ReviewError("Import cancelled. Previous review retained.")
+        return attach(records,seeds,edges)
+    except ReviewError:
+        raise
+    except (OSError,ValueError,KeyError,TypeError,OverflowError):
+        raise ReviewError("Unable to review snapshot. Check the local export format.") from None
