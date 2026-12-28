@@ -324,7 +324,7 @@ do
 end
 -- Positive test-only placement fixture. Existing export guards refuse all
 -- fixture executions, so synthetic marker data cannot enter an export.
-local PLR_FIXTURE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/validate335/plainsrunning_local_point.lua"
+local PLR_FIXTURE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/plainsrunning_local_point.lua"
 local PLR_IDS={91000,91001,91002,91003,91004,91005,91006,91007,91008,91100}
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
@@ -620,7 +620,7 @@ local function loadTOC(file)
             if chunk then ok, err = pcall(chunk, "Questie", {}) end
             if not ok then loadErrors[line] = tostring(err) else loadedFiles[#loadedFiles + 1] = line end
             if PLR_FIXTURE and line=="Compat/NQuestiePlainsrunningLocal.lua" and ok then
-                QuestieCompat.NQuestiePlainsrunningLocalPoint=assert(loadfile("tests/fixtures/validate335/plainsrunning_local_point.lua"))()
+                QuestieCompat.NQuestiePlainsrunningLocalPoint=assert(loadfile("tests/fixtures/plainsrunning_local_point.lua"))()
             end
             if line == "Modules/QuestieCompat.lua" then
                 loadCompatRegistry()
