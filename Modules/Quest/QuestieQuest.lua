@@ -1516,7 +1516,13 @@ function QuestieQuest:PopulateQuestLogInfo(quest)
             else
                 if not quest.Objectives[objectiveIndex] then
                     quest.Objectives[objectiveIndex] = {
-                        Id = quest.ObjectiveData[objectiveIndex].Id,
+                        Id = quest.ObjectiveData[objectiveIndex].Id or
+                            (QuestieCompat.Is335 and plainsrunningCreditSlots[quest.Id]
+                            and plainsrunningCreditSlots[quest.Id][objectiveIndex]
+                            and quest.ObjectiveData[objectiveIndex].Type=="killcredit"
+                            and quest.ObjectiveData[objectiveIndex].RootId
+                                ==plainsrunningCreditSlots[quest.Id][objectiveIndex][1]
+                            and quest.ObjectiveData[objectiveIndex].RootId or nil),
                         Index = objectiveIndex,
                         questId = quest.Id,
                         _lastUpdate = 0,
