@@ -247,6 +247,10 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
     local needsCompile = (not dbIsCompiled) or (QuestieLib:GetAddonVersionString() ~= dbCompiledOnVersion) or (l10n:GetUILocale() ~= dbCompiledLang) or (Questie.db.global.dbCompiledExpansion ~= WOW_PROJECT_ID) or (Questie.db.global.nQuestieDataRevision ~= nQuestieRevision)
     local checkCache = QuestieCompat.Is335 and not Questie.IsSoD
     local cache = Questie.db.global
+    local plainsrunningKey = QuestieCompat.NQuestiePlainsrunningSourceKey
+    if checkCache and cache.nQuestiePlainsrunningSourceKey ~= plainsrunningKey then
+        needsCompile = true
+    end
     local levelRevision = QuestieCompat.NQuestieReviewedLevelRevision
     if checkCache and cache.nQuestieReviewedLevelRevision ~= levelRevision then
         needsCompile = true
@@ -283,6 +287,7 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
             end
             cache.nQuestieCacheSizes = sizes
             cache.nQuestieReviewedLevelRevision = levelRevision
+            cache.nQuestiePlainsrunningSourceKey = plainsrunningKey
         end
         Questie.db.global.nQuestieDataRevision = nQuestieRevision
         dbCompiled = true
@@ -302,6 +307,10 @@ QuestieInit.Stages[1] = function() -- run as a coroutine
 
     coYield()
     QuestieDB:Initialize()
+    if QuestieCompat.Is335 and QuestieCompat.NQuestiePlainsrunningConfigured then
+        local plainsrunning = QuestieLoader:ImportModule("NQuestiePlainsrunning")
+        if type(plainsrunning.StartClient)=="function" then plainsrunning.StartClient() end
+    end
 
     coYield()
     Tutorial.Initialize()

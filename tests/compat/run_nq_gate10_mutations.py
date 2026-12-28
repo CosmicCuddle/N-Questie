@@ -17,7 +17,7 @@ M = [
  ("loader", "skip drop resolution", "if not (pending.npcs[id] or hasId(QuestieDB.npcData, id)) then return nil end", ""),
  ("loader", "allow item without drops", "if kind == \"items\" and row.npcDrops == nil and row.objectDrops == nil then", "if false then"),
  ("loader", "skip coordinate range", "c < 0 or c > 100", "c < 0"),
- ("loader", "drop memo guard", "local function approvedQuests()\n    if approved then return approved end\n", "local function approvedQuests()\n"),
+ ("loader", "drop memo guard", "local function approveBaseQuests()\n    if approved then return approved end\n", "local function approveBaseQuests()\n"),
  ("loader", "remove 2001/437 exemption", "        not isPublic2001(id, q) then return nil end", "        true then return nil end"),
  ("loader", "skip minLevel<=maxLevel", "row.minLevel > row.maxLevel", "false"),
  ("loader", "failed batch not fail-closed", "    local ok, result = pcall(computeApproved, batchDependentQuests())", "    local ok, result = pcall(computeApproved)"),
@@ -32,7 +32,7 @@ M = [
  ("loader", "stale memo after fail-closed admission fault", "        approved = nil\n        error(result, 0)", "        error(result, 0)"),
  ("loader", "no pcall around provisioning", "    local ok, err = pcall(function()", "    local ok, err = (function(f) f() return true end)(function()"),
  ("loader", "spawn point extra keys allowed", "            if keys ~= 2 then return nil end", ""),
- ("data", "revision not bumped", "revision = 12", "revision = 11"),
+ ("data", "revision not bumped", "revision = 13", "revision = 12"),
  ("data", "Thugg elite rank missing", 'name = "Thugg", minLevel = 35, maxLevel = 35, rank = 1,', 'name = "Thugg", minLevel = 35, maxLevel = 35,'),
  ("loader", "Fairmount rank correction missing", "updates[3393][keys.rank] = 1", "updates[3393][keys.rank] = 0"),
 ]
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
         p = os.path.join(tmp, name.replace(" ", "_").replace("/", "_") + ".lua")
         mutated = src.replace(old, new)
         if name == "provision after approval":
-            mutated = mutated.replace("    local batch, pending = buildSourceBatch()\n", "    computeApproved()\n    local batch, pending = buildSourceBatch()\n", 1)
+            mutated = mutated.replace("    local batch, pending = buildSourceBatch(custom.sources)\n", "    computeApproved()\n    local batch, pending = buildSourceBatch(custom.sources)\n", 1)
         Path(p).write_text(mutated)
         if kind == "loader": lp = p
         else: dp = p

@@ -53,7 +53,7 @@ def main(log):
             result=compile_titles(*guided["inputs"],repo=Path.cwd(),confirmed_binding=guided["binding"],bundle_target=bundle)
             checked=verify(bundle)
             assert result["changedIds"]==[qid] and checked["changedFiles"]==[CORRECTION]
-            assert checked["runtimeFiles"]==574 and not checked["installationApproved"]
+            assert checked["runtimeFiles"]==584 and not checked["installationApproved"]
             with zipfile.ZipFile(bundle) as z:
                 for name in z.namelist():
                     if name.startswith(ROLLBACK):
@@ -62,7 +62,7 @@ def main(log):
                         staged=z.read(STAGED+rel)
                         if rel==CORRECTION:assert staged.startswith(baseline_bytes) and len(staged)>len(baseline_bytes)
                         else:assert staged==baseline_bytes
-            print("NQ_MANAGER_GUIDED_SOURCE_TITLE_BUNDLE_PASS changed=1 runtimeFiles=574")
+            print("NQ_MANAGER_GUIDED_SOURCE_TITLE_BUNDLE_PASS changed=1 runtimeFiles=584")
         finally:workspace.cleanup()
 
 if __name__=="__main__": main(sys.argv[1])

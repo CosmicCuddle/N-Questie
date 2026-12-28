@@ -1,3 +1,4 @@
+-- Development revision 13: isolated Plainsrunning source batch and exact credit slots.
 -- Isolated, fail-closed new quest corrections for the 3.3.5a client.
 -- No server conditions, private quest records, or inferred source locations live here.
 if not (QuestieCompat and QuestieCompat.Is335 and QuestieCompat.RegisterCorrection) then
@@ -22,6 +23,7 @@ local allowedKeys = {
     startedByGameObjects = true, finishedByGameObjects = true,
     killNpcs = true, objectObjectives = true, itemObjectives = true,
     noDirectObjectives = true,
+    scriptedCredits = true,
 }
 
 local function integerInRange(value, minimum, maximum)
@@ -119,6 +121,30 @@ local function isPublic2001(id, q)
         sameDenseIds(q.preQuestSingle, {437})
 end
 
+-- Exact, scoped scripted-credit records. Root IDs are server virtual credits,
+-- while each target is the actual interaction NPC. Never provision a fake spawn.
+local plainsCredits={
+    [91002]={{91001,91000}},
+    [91003]={{91002,7875},{91003,11823},{91004,10428}},
+    [91007]={{91005,5769},{91006,3057}},
+}
+local plainsIds={91000,91001,91002,91003,91004,91005,91006,91007,91008,91100}
+local function scriptedCredits(id,value)
+    local expected=plainsCredits[id]
+    if not expected then return value==nil and {} or nil end
+    if type(value)~="table" or #value~=#expected then return nil end
+    local count=0
+    for index,pair in pairs(value) do
+        if not integerInRange(index,1,#expected) or not sameDenseIds(pair,expected[index])
+            or not hasId(QuestieDB.npcData,pair[2]) then return nil end
+        count=count+1
+    end
+    if count~=#expected then return nil end
+    local output={}
+    for i,pair in ipairs(expected) do output[i]={{pair[2]},pair[1]} end
+    return output
+end
+
 local function parseQuest(id, q)
     if not integerInRange(id, 1, MAX_ID) or type(q) ~= "table" then return nil end
     -- Enforce the exact public baseline whether or not another source
@@ -164,6 +190,8 @@ local function parseQuest(id, q)
         not allResolve(entry.itemObjectives, QuestieDB.itemData) then
         return nil
     end
+    entry.scriptedCredits=scriptedCredits(id,q.scriptedCredits)
+    if not entry.scriptedCredits then return nil end
     -- Questie matches static objectives to client quest-log objectives by
     -- position. Until the actual 3.3.5a mixed-type order is verified, hold
     -- records spanning more than one objective category.
@@ -171,10 +199,11 @@ local function parseQuest(id, q)
     for _, field in ipairs({"killNpcs", "objectObjectives", "itemObjectives"}) do
         if #entry[field] > 0 then objectiveKinds = objectiveKinds + 1 end
     end
+    if #entry.scriptedCredits>0 then objectiveKinds=objectiveKinds+1 end
     if objectiveKinds > 1 then return nil end
-    if #entry.killNpcs + #entry.objectObjectives + #entry.itemObjectives == 0 and
+    if #entry.killNpcs + #entry.objectObjectives + #entry.itemObjectives + #entry.scriptedCredits == 0 and
         q.noDirectObjectives ~= true then return nil end
-    if #entry.killNpcs + #entry.objectObjectives + #entry.itemObjectives > 0 and
+    if #entry.killNpcs + #entry.objectObjectives + #entry.itemObjectives + #entry.scriptedCredits > 0 and
         q.noDirectObjectives == true then return nil end
     return entry
 end
@@ -251,8 +280,7 @@ local sourceValidators = {
 
 -- Returns the validated write set (possibly empty) and the pending ID sets,
 -- or nil when anything in the batch is invalid or collides.
-local function buildSourceBatch()
-    local sources = custom.sources
+local function buildSourceBatch(sources)
     local pending = {npcs = {}, objects = {}, items = {}}
     if sources == nil then return {}, pending end
     if type(sources) ~= "table" then return nil end
@@ -386,10 +414,14 @@ local function batchDependentQuests()
     return excluded
 end
 
+local plainsSet={}
+for _,id in ipairs(plainsIds) do plainsSet[id]=true end
+local includePlainsSources=false
 local function computeApproved(excluded)
     approved = {}
     for id, q in pairs(custom.quests) do
-        local entry = not (excluded and excluded[id]) and parseQuest(id, q) or nil
+        local waiting=custom.plainsrunningSources~=nil and plainsSet[id] and not includePlainsSources
+        local entry = not waiting and not (excluded and excluded[id]) and parseQuest(id, q) or nil
         if entry then approved[id] = entry end
     end
 
@@ -409,6 +441,18 @@ local function computeApproved(excluded)
         return false
     end
     pruneRestoredPair()
+    local function prunePlainsrunning()
+        local any,all=false,true
+        for _,id in ipairs(plainsIds) do
+            if approved[id] then any=true else all=false end
+        end
+        if any and not all then
+            for _,id in ipairs(plainsIds) do approved[id]=nil end
+            return true
+        end
+        return false
+    end
+    prunePlainsrunning()
 
     -- Remove unresolved dependencies and all dependants until stable.
     local function exists(id)
@@ -516,6 +560,7 @@ local function computeApproved(excluded)
         if pruneOverfull("objectData", QuestieDB.objectKeys,
                 "startedByGameObjects", "finishedByGameObjects") then changed = true end
         if pruneRestoredPair() then changed=true end
+        if prunePlainsrunning() then changed=true end
         for id, entry in pairs(approved) do
             if not resolved(entry) then approved[id] = nil; changed = true end
         end
@@ -539,10 +584,10 @@ local function approvedWithoutBatch()
     return result
 end
 
-local function approvedQuests()
+local function approveBaseQuests()
     if approved then return approved end
     if sourceBatchFailed then return approvedWithoutBatch() end
-    local batch, pending = buildSourceBatch()
+    local batch, pending = buildSourceBatch(custom.sources)
     if not batch then
         -- Fail closed: a failed batch (collision, invalid row, unresolved drop)
         -- writes nothing and rejects every quest depending on it, even if the
@@ -578,6 +623,56 @@ local function approvedQuests()
         error(err, 0)
     end
     if sourceBatchFailed then return approvedWithoutBatch() end
+    return approved
+end
+
+-- Preserve the existing custom source batch independently. A missing or
+-- conflicting Plainsrunning source must not remove previously admitted quests.
+local finishedPlainsSources=false
+local function approvedQuests()
+    local base=approveBaseQuests()
+    if finishedPlainsSources or custom.plainsrunningSources==nil then return base end
+    finishedPlainsSources=true
+    local sources=custom.plainsrunningSources
+    -- Narrow scope: only the one physical custom NPC and three objective
+    -- items are owned by this batch. Never accept a cross-component row.
+    if type(sources)~="table" then return base end
+    for kind,rows in pairs(sources) do
+        if (kind~="npcs" and kind~="items") or type(rows)~="table" then return base end
+        for id in pairs(rows) do
+            if kind=="npcs" and id~=91000 then return base end
+            if kind=="items" and id~=91000 and id~=91001 and id~=91002 then return base end
+        end
+    end
+    local batch,pending=buildSourceBatch(sources)
+    if not batch then return base end
+    local written={}
+    local ok,err=pcall(function()
+        for _,entry in ipairs(batch) do
+            QuestieDB[entry.db][entry.id]=entry.record
+            written[#written+1]=entry
+        end
+        includePlainsSources=true
+        computeApproved(sourceBatchFailed and batchDependentQuests() or nil)
+        for _,id in ipairs(plainsIds) do
+            if not approved[id] then error("Plainsrunning incomplete",0) end
+        end
+        for id in pairs(base) do
+            if not approved[id] then error("Existing quest lost",0) end
+        end
+        for id in pairs(approved) do
+            if not plainsSet[id] and not base[id] then error("Unrelated quest admitted",0) end
+        end
+        if not sourceBatchClosed(batch,pending) then error("Plainsrunning source batch not closed",0) end
+    end)
+    if not ok then
+        for i=#written,1,-1 do
+            local row=written[i]
+            QuestieDB[row.db][row.id]=nil
+        end
+        approved=base
+        includePlainsSources=false
+    end
     return approved
 end
 
@@ -624,6 +719,9 @@ QuestieCompat.RegisterCorrection("questData", function()
                 objectives[3] = objectivePairs(entry.itemObjectives)
             end
             fields[keys.objectives] = objectives
+        end
+        if #entry.scriptedCredits>0 then
+            fields[keys.objectives]={[5]=entry.scriptedCredits}
         end
         updates[id] = fields
     end

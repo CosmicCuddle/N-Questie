@@ -86,6 +86,11 @@ Database\Corrections\wotlkObjectFixes.lua
 
 # Naxxramas-specific, curated quest data and correction registrations
 Compat\NQuestieCustomQuestData.lua
+Compat\NQuestiePlainsrunningSourceManifest.lua
+Compat\NQuestiePlainsrunningProjection.lua
+Compat\NQuestiePlainsrunningSourceProjection.lua
+Compat\NQuestiePlainsrunningLocal.lua
+Compat\NQuestiePlainsrunningDataActivation.lua
 Compat\NQuestieCustomQuestLoader.lua
 Compat\NQuestieExistingQuestCorrections.lua
 Compat\NQuestieReviewedQuestLevelCorrections.lua
@@ -250,3 +255,8 @@ Modules\Libs\NQuestieProgressionRewardBatch02.lua
 Modules\Libs\NQuestieProgressionCompoundAV.lua
 Modules\Libs\NQuestieProgressionRestoredBloodKnight.lua
 Modules\Libs\NQuestieProgressionPilotActivation.lua
+Modules\Libs\NQuestiePlainsrunningPolicy.lua
+Modules\Libs\NQuestiePlainsrunningEvidence.lua
+Modules\Libs\NQuestiePlainsrunningRuntime.lua
+Modules\Libs\NQuestiePlainsrunningActivation.lua
+Modules\Libs\NQuestiePlainsrunningClient.lua

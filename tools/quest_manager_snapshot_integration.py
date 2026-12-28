@@ -51,7 +51,7 @@ def exercise(root,prepare,compile_bundle):
         assert result["compilerValidation"]=="passed-isolated"
         assert result["addedRecords"]==[qid] and result["existingRecords"]==9164
         assert result["protectedHiddenIds"]==1433 and not result["installationApproved"]
-        assert checked["changedFiles"]==[DATA] and checked["runtimeFiles"]==574
+        assert checked["changedFiles"]==[DATA] and checked["runtimeFiles"]==584
         assert not checked["installationApproved"] and path.read_bytes()==before
         print("NQ_MANAGER_OFFLINE_ARCHIVE_TO_BUNDLE_PASS added=1 existing=9164 protected=1433")
     finally:
