@@ -127,6 +127,11 @@ jobs:
         run: lua5.1 tests/test_nquestie_progression_reward_batch02.lua
       - name: Test optional compound AV evidence and exact AND conditions
         run: lua5.1 tests/test_nquestie_progression_compound_av.lua
+      - name: Test Plainsrunning source and conservative runtime policy
+        run: |
+          luac5.1 -p Compat/NQuestiePlainsrunningSourceManifest.lua
+          luac5.1 -p Modules/Libs/NQuestiePlainsrunningPolicy.lua
+          lua5.1 tests/test_nquestie_plainsrunning_policy.lua
       - name: Test selected quest SQL export parser
         run: python3 tools/test_export_world_quests.py
       - name: Test reviewed JSON to Lua generation (offline, fail closed)
