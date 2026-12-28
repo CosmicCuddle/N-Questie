@@ -322,6 +322,10 @@ do
     RESTORED_RELATIONSHIPS=f:read("*a"):find("Compat\\NQuestieReviewedRestoredRelationships.lua",1,true)~=nil
     f:close()
 end
+-- Positive test-only placement fixture. Existing export guards refuse all
+-- fixture executions, so synthetic marker data cannot enter an export.
+local PLR_FIXTURE=os.getenv("NQ_VALIDATE_FIXTURE")=="tests/fixtures/validate335/plainsrunning_local_point.lua"
+local PLR_IDS={91000,91001,91002,91003,91004,91005,91006,91007,91008,91100}
 -- Allow-list of (database, id, field) that the N-Questie callbacks may change.
 -- field "*" = whole record may be new (custom quest).
 local ALLOWED = {
@@ -384,6 +388,25 @@ if RESTORED_ACTIVE or RESTORED_CANDIDATE then
     for _,id in ipairs({17717,17718}) do
         local f=ALLOWED.npcData[id] or {}
         f[10],f[11]=true,true;ALLOWED.npcData[id]=f
+    end
+end
+
+if PLR_FIXTURE then
+    for _,id in ipairs(PLR_IDS) do
+        assert(not ALLOWED.questData[id],"overlapping Plainsrunning quest "..id)
+        ALLOWED.questData[id]="*"
+    end
+    assert(not ALLOWED.npcData[91000])
+    ALLOWED.npcData[91000]="*"
+    for _,id in ipairs({3057,3690,7875,11823,10428}) do
+        local fields=ALLOWED.npcData[id] or {}
+        assert(type(fields)=="table")
+        fields[10],fields[11]=true,true
+        ALLOWED.npcData[id]=fields
+    end
+    for _,id in ipairs({91000,91001,91002}) do
+        assert(not ALLOWED.itemData[id])
+        ALLOWED.itemData[id]="*"
     end
 end
 
@@ -568,6 +591,9 @@ local function loadTOC(file)
             local ok, err = false, loadErr
             if chunk then ok, err = pcall(chunk, "Questie", {}) end
             if not ok then loadErrors[line] = tostring(err) else loadedFiles[#loadedFiles + 1] = line end
+            if PLR_FIXTURE and line=="Compat/NQuestiePlainsrunningLocal.lua" and ok then
+                QuestieCompat.NQuestiePlainsrunningLocalPoint=assert(loadfile("tests/fixtures/validate335/plainsrunning_local_point.lua"))()
+            end
             if line == "Modules/QuestieCompat.lua" then
                 loadCompatRegistry()
                 currentFile = "Compat/Corrections.lua"
@@ -1149,7 +1175,7 @@ local function run()
     local restoredFixture
     if RESTORED_CANDIDATE then
         restoredFixture=assert(loadfile(fixture))()
-    elseif fixture and fixture ~= "" then
+    elseif fixture and fixture ~= "" and not PLR_FIXTURE then
         print("\27[33m[validate-335] Applying synthetic fixture " .. fixture .. "\27[0m")
         local ctx = { QuestieDB = QuestieDB, QK = QK }
         -- Register a callback that the harness treats as an N-Questie file.
@@ -1392,6 +1418,23 @@ local function run()
         check(b and b[11]==24157 and b[QK.objectives][3][1][1]==24156,"provided item and collected item differ")
         check(ser(QuestieDB.questData[9685][QK.preQuestSingle])==ser({9684,63866,109684}),"alternate predecessor preserved")
     end
+    if PLR_FIXTURE then
+        check(QuestieCompat.NQuestiePlainsrunningConfigured==true,"Plainsrunning TOC data activation")
+        local manifest=QuestieLoader:ImportModule("NQuestiePlainsrunning").Manifest
+        for _,id in ipairs(PLR_IDS) do
+            check(not before[id],"Plainsrunning quest ID absent before correction "..id)
+            local row=QuestieDB.questData[id]
+            check(row and row[QK.name]==manifest.quests[id].name,"Plainsrunning quest admitted "..id)
+        end
+        check(not snapshots.before.npcData[91000] and QuestieDB.npcData[91000]~=nil,"new Elder source admitted")
+        for _,id in ipairs({91000,91001,91002}) do
+            check(not snapshots.before.itemData[id] and QuestieDB.itemData[id]~=nil,"new quest item admitted "..id)
+        end
+        for id=91001,91009 do
+            check(ser(snapshots.before.npcData[id])==ser(snapshots.after.npcData[id]),"no virtual/summon NPC mutation "..id)
+        end
+        check(ser(snapshots.before.itemData[91003])==ser(snapshots.after.itemData[91003]),"junk item remains unchanged")
+    end
     print("[validate-335] Onyxia relationship fields asserted: "..onyxiaCount)
     print("[validate-335] raid prerequisites asserted: "..raidCount)
     print("[validate-335] level corrections asserted: " .. levelCount)
@@ -1559,6 +1602,57 @@ local function run()
             Questie.db.char.complete=oldComplete
             print(RESTORED_ACTIVE and "RESTORED_FULL_DB_ACTIVE_PASS" or "RESTORED_FULL_DB_CANDIDATE_PASS")
         end
+        if PLR_FIXTURE then
+            local module=QuestieLoader:ImportModule("NQuestiePlainsrunning")
+            local records=module.ProjectQuests(module.Manifest)
+            local function has(list,id)
+                for _,v in ipairs(list or {}) do if v==id then return true end end
+                return false
+            end
+            local function objectiveIds(list)
+                local ids={}
+                for i,v in ipairs(list or {}) do ids[i]=v[1] end
+                return ids
+            end
+            for _,id in ipairs(PLR_IDS) do
+                local record=records[id]
+                for _,field in ipairs({"name","requiredLevel","questLevel","zoneOrSort","requiredRaces","requiredClasses","questFlags","specialFlags","nextQuestInChain"}) do
+                    local expected=record[field]
+                    if expected~=nil then
+                        local actual=Q(id,field)
+                        check(actual==expected or (expected==0 and actual==nil),"Plainsrunning compiled "..field.." "..id)
+                    end
+                end
+                for _,pair in ipairs({{"startedBy","startedByNpcs","questStarts"},{"finishedBy","finishedByNpcs","questEnds"}}) do
+                    local source=Q(id,pair[1])
+                    check(source and ser(source[1])==ser(record[pair[2]]),"Plainsrunning compiled "..pair[1].." "..id)
+                    for _,npc in ipairs(record[pair[2]]) do
+                        check(has(QuestieDB.QueryNPCSingle(npc,pair[3]),id),"Plainsrunning compiled reverse "..pair[3].." "..npc.."/"..id)
+                    end
+                end
+                for _,key in ipairs({"preQuestSingle","preQuestGroup"}) do
+                    check(ser(normalize(Q(id,key)))==ser(normalize(record[key])),"Plainsrunning compiled "..key.." "..id)
+                end
+                local objectives=Q(id,"objectives") or {}
+                check(ser(objectiveIds(objectives[1]))==ser(record.killNpcs or {}),"Plainsrunning ordinary kill objectives "..id)
+                check(ser(objectiveIds(objectives[3]))==ser(record.itemObjectives or {}),"Plainsrunning item objectives "..id)
+                check(#(objectives[5] or {})==#(record.scriptedCredits or {}),"Plainsrunning credit count "..id)
+                for index,pair in ipairs(record.scriptedCredits or {}) do
+                    local credit=objectives[5] and objectives[5][index]
+                    check(credit and credit[2]==pair[1] and ser(credit[1])==ser({pair[2]}),"Plainsrunning scripted root and real NPC "..id.."/"..index)
+                end
+            end
+            local npc=QuestieDB.QueryNPCSingle
+            local spawn=(npc(91000,"spawns") or {})[215]
+            check(npc(91000,"name")=="Elder Stonehoof" and npc(91000,"zoneID")==215,"compiled Elder identity and zone")
+            check(spawn and #spawn==1 and math.abs(spawn[1][1]-50)<0.03 and math.abs(spawn[1][2]-50)<0.03,"disposable Elder marker preserved at codec precision")
+            local sources=module.ProjectSources(QuestieCompat.NQuestiePlainsrunningLocalPoint)
+            for id,row in pairs(sources.items) do
+                check(QuestieDB.QueryItemSingle(id,"name")==row.name,"compiled Plainsrunning item name "..id)
+                check(ser(QuestieDB.QueryItemSingle(id,"npcDrops"))==ser(row.npcDrops),"compiled Plainsrunning item drops "..id)
+            end
+            if #failures==0 then print("NQ_PLAINSRUNNING_FULL_DB_PASS quests=10") end
+        end
         -- Compiled round trip for every quest: levels and prerequisite /
         -- chain fields must equal the post-correction source table.
         -- Runtime overrides (QuestieDB.questDataOverrides) are applied on top of
@@ -1567,7 +1661,7 @@ local function run()
         local overrides, saved, overrideCount = QuestieDB.questDataOverrides, {}, 0
         for id, v in pairs(overrides) do
             saved[id] = v; overrideCount = overrideCount + 1
-            check(not LEVEL_CORRECTIONS[id] and not RAID_PREREQUISITES[id] and not (ONYXIA_RELATIONSHIPS.questData and ONYXIA_RELATIONSHIPS.questData[id]) and id ~= 1203 and id ~= 2001,
+            check(not LEVEL_CORRECTIONS[id] and not RAID_PREREQUISITES[id] and not (ONYXIA_RELATIONSHIPS.questData and ONYXIA_RELATIONSHIPS.questData[id]) and id ~= 1203 and id ~= 2001 and not (PLR_FIXTURE and ALLOWED.questData[id]=="*" and id>=91000 and id<=91100),
                   "runtime questDataOverrides shadows N-Questie corrected quest " .. tostring(id))
         end
         for id in pairs(saved) do overrides[id] = nil end
