@@ -18,8 +18,11 @@ s.rewarded[91001]=true;equal(status(91002,s),"not-blocked")
 s.rewarded[91002]=true;equal(status(91003,s),"locked")
 s.level=40;equal(status(91003,s),"not-blocked")
 s.accepted[91003]=true
+s.activeOrComplete={[91003]=true}
 for _,id in ipairs({91004,91005,91006}) do equal(status(id,s),"locked") end
 s.nativeOffers[91004]=true;equal(status(91004,s),"not-blocked")
+s.activeOrComplete[91003]=false;equal(status(91004,s),"locked")
+s.activeOrComplete[91003]=true
 equal(status(91005,s),"locked");equal(status(91006,s),"locked")
 s.nativeOffers={};equal(status(91004,s),"locked")
 s.accepted[91004]=true;equal(status(91004,s),"protected")
