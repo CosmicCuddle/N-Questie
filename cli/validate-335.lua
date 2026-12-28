@@ -552,9 +552,11 @@ local function loadCompatRegistry()
             nqCallbacks = nqCallbacks + 1
             local wrapped = function()
                 local QuestieDB = QuestieLoader:ImportModule("QuestieDB")
-                -- objectData/itemData have no N-Questie callbacks; snapshot them
-                -- at the first N-Questie callback so direct writes are caught.
-                for _, other in ipairs({ "objectData", "itemData" }) do
+                -- Loader admission can provision NPC, item and object rows
+                -- while handling ANY registered correction. Capture the NPC
+                -- source table at this first boundary as well; otherwise the
+                -- direct insert can precede the later NPC callback snapshot.
+                for _, other in ipairs({ "npcData", "objectData", "itemData" }) do
                     if not snapshots.before[other] and type(QuestieDB[other]) == "table" then
                         snapshots.before[other] = snapshot(QuestieDB[other])
                     end
