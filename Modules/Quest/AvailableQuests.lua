@@ -39,6 +39,7 @@ local availableQuests = {}
 
 -- Dormant until a reviewed, 335-only policy is explicitly installed.
 local progressionPredicate
+local plainsrunningPredicate
 local progressionOffers = {}
 
 function AvailableQuests.SetProgressionOfferPredicate(predicate)
@@ -48,15 +49,29 @@ function AvailableQuests.SetProgressionOfferPredicate(predicate)
     return true
 end
 
+-- Separate, exact-ID policy slot. Never replace the installed IP evaluator.
+local plainsrunningIds={[91000]=true,[91001]=true,[91002]=true,[91003]=true,
+    [91004]=true,[91005]=true,[91006]=true,[91007]=true,[91008]=true,[91100]=true}
+function AvailableQuests.SetPlainsrunningOfferPredicate(predicate)
+    if not QuestieCompat or not QuestieCompat.Is335 then return false end
+    if predicate~=nil and type(predicate)~="function" then return false end
+    plainsrunningPredicate=predicate
+    return true
+end
+
 function AvailableQuests.IsProgressionOfferLocked(questId, preserveHistory)
-    if not progressionPredicate then return false end
+    if not progressionPredicate and not (plainsrunningPredicate and plainsrunningIds[questId]) then return false end
     if QuestiePlayer.currentQuestlog and QuestiePlayer.currentQuestlog[questId] then return false end
     if Questie.db and Questie.db.char and Questie.db.char.complete and Questie.db.char.complete[questId] then
         -- Completed repeatable records stay browseable, but a new offer
         -- must not bypass a verified lock because it was rewarded before.
         if preserveHistory or not QuestieDB.IsRepeatable(questId) then return false end
     end
-    return progressionPredicate(questId) == "locked"
+    if progressionPredicate and progressionPredicate(questId) == "locked" then return true end
+    if plainsrunningPredicate and plainsrunningIds[questId] then
+        return plainsrunningPredicate(questId) ~= "not-blocked"
+    end
+    return false
 end
 
 -- Explicit refresh seam for a future verified-state listener. Do not cancel
