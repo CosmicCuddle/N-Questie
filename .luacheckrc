@@ -1366,6 +1366,7 @@ globals = {
     "GetQuestWatchIndex",
     "GetQuestWatchInfo",
     "GetQuestsCompleted",
+    "QueryQuestsCompleted",
     "GetRaidProfileFlattenedOptions",
     "GetRaidProfileName",
     "GetRaidProfileOption",
