@@ -31,7 +31,7 @@ local function fixture()
         startedByNpcs={2121},finishedByNpcs={2121},killNpcs={1868,1869}}
 end
 local function load()
-    dofile("tests/compat/nq_plainsrunning_loader_candidate.lua")
+    dofile("Compat/NQuestieCustomQuestLoader.lua")
     return registry.questData()
 end
 local function reject(q,label)

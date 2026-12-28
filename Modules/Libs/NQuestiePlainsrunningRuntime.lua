@@ -78,4 +78,7 @@ local function New(api,evidence,policy,offers,journey,ready)
     end
     return owner
 end
+if QuestieCompat and QuestieCompat.Is335 and QuestieLoader and type(QuestieLoader.CreateModule)=="function" then
+    QuestieLoader:CreateModule("NQuestiePlainsrunning").NewRuntime=New
+end
 return New

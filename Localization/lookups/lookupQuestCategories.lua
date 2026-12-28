@@ -2,6 +2,7 @@
 local l10n = QuestieLoader:ImportModule("l10n")
 
 l10n.questCategoryLookup = {
+    [-1011] = "Plainsrunning",
     [-1] = "Epic",
     [-21] = "Hallow's End",
     [-22] = "Seasonal",

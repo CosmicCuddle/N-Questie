@@ -36,4 +36,7 @@ local function Install(owner,api,manifest,newEvidence,newPolicy,newRuntime,offer
     owner.plainsrunning=runtime
     return runtime
 end
+if QuestieCompat and QuestieCompat.Is335 and QuestieLoader and type(QuestieLoader.CreateModule)=="function" then
+    QuestieLoader:CreateModule("NQuestiePlainsrunning").InstallRuntime=Install
+end
 return Install

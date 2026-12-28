@@ -64,4 +64,7 @@ local function New(manifest)
     end
     return policy
 end
+if QuestieCompat and QuestieCompat.Is335 and QuestieLoader and type(QuestieLoader.CreateModule)=="function" then
+    QuestieLoader:CreateModule("NQuestiePlainsrunning").NewPolicy=New
+end
 return New

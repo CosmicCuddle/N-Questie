@@ -19,4 +19,7 @@ local function Project(elderPoint)
         },
     }
 end
+if QuestieCompat and QuestieCompat.Is335 and QuestieLoader and type(QuestieLoader.CreateModule)=="function" then
+    QuestieLoader:CreateModule("NQuestiePlainsrunning").ProjectSources=Project
+end
 return Project

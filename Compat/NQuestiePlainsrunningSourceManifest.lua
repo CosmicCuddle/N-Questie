@@ -62,4 +62,7 @@ local M = {
     training = {spell=90068,npc=3690,trainer=37,level=40,costCopper=150000,
         requiresKnownRank1=true,rewardedAll={91000,91001,91002,91003,91004,91005,91006,91007,91008}},
 }
+if QuestieCompat and QuestieCompat.Is335 and QuestieLoader and type(QuestieLoader.CreateModule)=="function" then
+    QuestieLoader:CreateModule("NQuestiePlainsrunning").Manifest=M
+end
 return M

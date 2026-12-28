@@ -42,4 +42,7 @@ local function Project(manifest)
     end
     return quests
 end
+if QuestieCompat and QuestieCompat.Is335 and QuestieLoader and type(QuestieLoader.CreateModule)=="function" then
+    QuestieLoader:CreateModule("NQuestiePlainsrunning").ProjectQuests=Project
+end
 return Project
