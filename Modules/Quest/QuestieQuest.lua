@@ -1103,7 +1103,7 @@ function QuestieQuest.SetPlainsrunningInteractionResolver(resolver)
     plainsrunningInteractionResolver=resolver
     return true
 end
-local function plainsrunningSpawnList(quest,objective,objectiveData)
+function _QuestieQuest.PlainsrunningSpawnList(quest,objective,objectiveData)
     local slots=QuestieCompat.Is335 and plainsrunningCreditSlots[quest.Id]
     if not slots then return nil,false end
     local expected=slots[objective.Index]
@@ -1134,7 +1134,7 @@ function QuestieQuest:PopulateObjective(quest, objectiveIndex, objective, blockI
     local completed = objective.Completed
     local objectiveData = quest.ObjectiveData[objective.Index] or objective -- the reason for "or objective" is to handle "SpecialObjectives" aka non-listed objectives (demonic runestones for closing the portal)
 
-    local interactionSpawns,scripted=plainsrunningSpawnList(quest,objective,objectiveData)
+    local interactionSpawns,scripted=_QuestieQuest.PlainsrunningSpawnList(quest,objective,objectiveData)
     if scripted then
         -- Recheck native ordering on each draw, including after a reset or
         -- lost evidence. Never leave a previous premature map pin behind.
