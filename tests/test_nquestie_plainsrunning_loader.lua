@@ -69,3 +69,66 @@ fixture();local full={};for i=1,255 do full[i]=300000+i end
 db.npcData[91000][N.questEnds]=full;reject(load(),"reverse index full")
 fixture();NQuestieCustomQuestData.quests[91000]=nil;reject(load(),"incomplete chain")
 print("NQ_PLAINSRUNNING_LOADER_CANDIDATE_PASS checks="..checks)
+
+-- Actual compiler field codecs and production raw_assert stream, operating
+-- on the admitted records rather than hand-constructed objective payloads.
+fixture()
+quests=load()
+local modules={QuestieDB=db,QuestieStreamLib={GetStream=function(_,kind) assert(kind=="raw");return {} end},
+    QuestieLib={},l10n=function(x) return x end}
+QuestieLoader={
+    CreateModule=function(_,name) local m={};modules[name]=m;return m end,
+    ImportModule=function(_,name) return assert(modules[name],name) end,
+}
+QuestieCompat.WOW_PROJECT_ID=2
+local function band(a,b)
+    local result,place=0,1
+    while a>0 and b>0 do
+        if a%2==1 and b%2==1 then result=result+place end
+        a,b,place=math.floor(a/2),math.floor(b/2),place*2
+    end
+    return result
+end
+bit={band=band,lshift=function(v,n) return v*2^n end,rshift=function(v,n) return math.floor(v/2^n) end}
+tremove=table.remove
+dofile("Database/questDB.lua")
+dofile("Modules/QuestieStream.lua")
+dofile("Database/compiler.lua")
+local compiler=assert(modules.DBCompiler)
+local function roundtrip(kind,value)
+    local writer=modules.QuestieStreamLib:GetStream("raw_assert")
+    compiler.writers[kind](writer,value)
+    local bytes=writer:Save()
+    local reader=modules.QuestieStreamLib:GetStream("raw_assert")
+    reader:Load(bytes)
+    local decoded=compiler.readers[kind](reader)
+    assert(reader._pointer==#bytes+1,"incomplete codec read: "..kind)
+    return decoded
+end
+local function same(a,b)
+    if type(a)~=type(b) then
+        -- The actual objective/questgiver codecs normalize empty slots to nil.
+        return (a==nil and type(b)=="table" and next(b)==nil)
+            or (b==nil and type(a)=="table" and next(a)==nil)
+    end
+    if type(a)~="table" then return a==b end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k,v in pairs(b) do if not same(a[k],v) then return false end end
+    return true
+end
+local fields=0
+for id in pairs(manifest.quests) do
+    for key,value in pairs(quests[id]) do
+        local name=assert(db.questKeysReversed[key])
+        local kind=assert(db.questCompilerTypes[name])
+        local decoded=roundtrip(kind,value)
+        assert(same(value,decoded),"codec mismatch "..id.." "..name)
+        fields=fields+1
+    end
+end
+local decoded=roundtrip("objectives",quests[91003][Q.objectives])
+assert(decoded[1]==nil and decoded[5][1][1][1]==7875 and decoded[5][1][2]==91002)
+assert(decoded[5][2][1][1]==11823 and decoded[5][2][2]==91003)
+assert(decoded[5][3][1][1]==10428 and decoded[5][3][2]==91004)
+print("NQ_PLAINSRUNNING_REAL_CODEC_PASS quests=10 fields="..fields)
+
