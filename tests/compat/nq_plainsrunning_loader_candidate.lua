@@ -281,8 +281,7 @@ local sourceValidators = {
 
 -- Returns the validated write set (possibly empty) and the pending ID sets,
 -- or nil when anything in the batch is invalid or collides.
-local function buildSourceBatch()
-    local sources = custom.sources
+local function buildSourceBatch(sources)
     local pending = {npcs = {}, objects = {}, items = {}}
     if sources == nil then return {}, pending end
     if type(sources) ~= "table" then return nil end
@@ -416,10 +415,14 @@ local function batchDependentQuests()
     return excluded
 end
 
+local plainsSet={}
+for _,id in ipairs(plainsIds) do plainsSet[id]=true end
+local includePlainsSources=false
 local function computeApproved(excluded)
     approved = {}
     for id, q in pairs(custom.quests) do
-        local entry = not (excluded and excluded[id]) and parseQuest(id, q) or nil
+        local waiting=custom.plainsrunningSources~=nil and plainsSet[id] and not includePlainsSources
+        local entry = not waiting and not (excluded and excluded[id]) and parseQuest(id, q) or nil
         if entry then approved[id] = entry end
     end
 
@@ -582,10 +585,10 @@ local function approvedWithoutBatch()
     return result
 end
 
-local function approvedQuests()
+local function approveBaseQuests()
     if approved then return approved end
     if sourceBatchFailed then return approvedWithoutBatch() end
-    local batch, pending = buildSourceBatch()
+    local batch, pending = buildSourceBatch(custom.sources)
     if not batch then
         -- Fail closed: a failed batch (collision, invalid row, unresolved drop)
         -- writes nothing and rejects every quest depending on it, even if the
@@ -621,6 +624,56 @@ local function approvedQuests()
         error(err, 0)
     end
     if sourceBatchFailed then return approvedWithoutBatch() end
+    return approved
+end
+
+-- Preserve the existing custom source batch independently. A missing or
+-- conflicting Plainsrunning source must not remove previously admitted quests.
+local finishedPlainsSources=false
+local function approvedQuests()
+    local base=approveBaseQuests()
+    if finishedPlainsSources or custom.plainsrunningSources==nil then return base end
+    finishedPlainsSources=true
+    local sources=custom.plainsrunningSources
+    -- Narrow scope: only the one physical custom NPC and three objective
+    -- items are owned by this batch. Never accept a cross-component row.
+    if type(sources)~="table" then return base end
+    for kind,rows in pairs(sources) do
+        if (kind~="npcs" and kind~="items") or type(rows)~="table" then return base end
+        for id in pairs(rows) do
+            if kind=="npcs" and id~=91000 then return base end
+            if kind=="items" and id~=91000 and id~=91001 and id~=91002 then return base end
+        end
+    end
+    local batch,pending=buildSourceBatch(sources)
+    if not batch then return base end
+    local written={}
+    local ok,err=pcall(function()
+        for _,entry in ipairs(batch) do
+            QuestieDB[entry.db][entry.id]=entry.record
+            written[#written+1]=entry
+        end
+        includePlainsSources=true
+        computeApproved(sourceBatchFailed and batchDependentQuests() or nil)
+        for _,id in ipairs(plainsIds) do
+            if not approved[id] then error("Plainsrunning incomplete",0) end
+        end
+        for id in pairs(base) do
+            if not approved[id] then error("Existing quest lost",0) end
+        end
+        for id in pairs(approved) do
+            if not plainsSet[id] and not base[id] then error("Unrelated quest admitted",0) end
+        end
+        if not sourceBatchClosed(batch,pending) then error("Plainsrunning source batch not closed",0) end
+    end)
+    if not ok then
+        for i=#written,1,-1 do
+            local row=written[i]
+            QuestieDB[row.db][row.id]=nil
+        end
+        approved=base
+        includePlainsSources=false
+    end
     return approved
 end
 
