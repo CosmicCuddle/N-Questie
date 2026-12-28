@@ -1088,6 +1088,39 @@ end
 ---@param objectiveIndex ObjectiveIndex
 ---@param objective QuestObjective
 ---@param blockItemTooltips any
+-- Only the reviewed Plainsrunning scripted-credit slots may use a neutral
+-- interaction marker. Do not let them fall through to the monster renderer.
+local plainsrunningCreditSlots={
+    [91002]={{91001,91000}},
+    [91003]={{91002,7875},{91003,11823},{91004,10428}},
+    [91007]={{91005,5769},{91006,3057}},
+}
+local plainsrunningInteractionResolver
+function QuestieQuest.SetPlainsrunningInteractionResolver(resolver)
+    if not QuestieCompat or not QuestieCompat.Is335 then return false end
+    if resolver~=nil and type(resolver)~="function" then return false end
+    plainsrunningInteractionResolver=resolver
+    return true
+end
+local function plainsrunningSpawnList(quest,objective,objectiveData)
+    local slots=QuestieCompat.Is335 and plainsrunningCreditSlots[quest.Id]
+    if not slots then return nil,false end
+    local expected=slots[objective.Index]
+    if not expected then return nil,false end
+    if objectiveData.Type~="killcredit" or objectiveData.RootId~=expected[1]
+        or type(objectiveData.IdList)~="table" or #objectiveData.IdList~=1
+        or objectiveData.IdList[1]~=expected[2] then return {},true end
+    local npc=plainsrunningInteractionResolver and plainsrunningInteractionResolver(quest.Id,objective.Index)
+    if npc~=expected[2] then return {},true end
+    local name=QuestieDB.QueryNPCSingle(npc,"name")
+    local spawns=QuestieDB.QueryNPCSingle(npc,"spawns")
+    if type(name)~="string" or type(spawns)~="table" or not next(spawns)
+        or QuestieCorrections.questNPCBlacklist[npc] then return {},true end
+    local function scale() return Questie.db.profile.eventScale or 1.35 end
+    return {[npc]={Id=npc,Name=name,Spawns=spawns,Waypoints={},Hostile=false,
+        Icon=Questie.ICON_TYPE_TALK,GetIconScale=scale,IconScale=scale(),TooltipKey="m_"..npc}},true
+end
+
 function QuestieQuest:PopulateObjective(quest, objectiveIndex, objective, blockItemTooltips) -- must be p-called
     Questie:Debug(Questie.DEBUG_INFO, "[QuestieQuest:PopulateObjective]", objective.Description)
 
@@ -1100,7 +1133,19 @@ function QuestieQuest:PopulateObjective(quest, objectiveIndex, objective, blockI
     local completed = objective.Completed
     local objectiveData = quest.ObjectiveData[objective.Index] or objective -- the reason for "or objective" is to handle "SpecialObjectives" aka non-listed objectives (demonic runestones for closing the portal)
 
-    if (not objective.spawnList or (not next(objective.spawnList))) and _QuestieQuest.objectiveSpawnListCallTable[objectiveData.Type] then
+    local interactionSpawns,scripted=plainsrunningSpawnList(quest,objective,objectiveData)
+    if scripted then
+        -- Recheck native ordering on each draw, including after a reset or
+        -- lost evidence. Never leave a previous premature map pin behind.
+        if not next(interactionSpawns) then
+            if objective.spawnList then _UnloadAlreadySpawnedIcons(objective) end
+            objective.spawnList={}
+            objective.hasRegisteredTooltips=false
+            return
+        end
+        objective.spawnList=interactionSpawns
+        objective.Icon=Questie.ICON_TYPE_TALK
+    elseif (not objective.spawnList or (not next(objective.spawnList))) and _QuestieQuest.objectiveSpawnListCallTable[objectiveData.Type] then
         objective.spawnList = _QuestieQuest.objectiveSpawnListCallTable[objectiveData.Type](objective.Id, objective, objectiveData);
     end
 
