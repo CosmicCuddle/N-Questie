@@ -282,3 +282,35 @@ m("NQuestieProgressionRestoredBloodKnight").Rows=nil;installCompound()
 check(eval(109681,0,0)=="locked" and eval(109684,0,0)=="locked","missing restored pair fails closed")
 m("NQuestieProgressionRestoredBloodKnight").Rows=restored
 print("STAGE4_RESTORED_ACTIVATION_PASS checks="..checks)
+
+-- The Plainsrunning policy is independently installed and restricted to
+-- its exact ten IDs. It cannot remove or unlock an existing IP gate.
+checks=0
+QuestieCompat.Is335=true
+check(available.SetProgressionOfferPredicate(function(id)
+    return (id==8320 or id==91000) and "locked" or "unknown"
+end),"IP slot installed")
+local plrCalls=0
+check(available.SetPlainsrunningOfferPredicate(function(id)
+    plrCalls=plrCalls+1
+    return id==91000 and "not-blocked" or "unknown"
+end),"Plainsrunning slot installed")
+check(available.IsProgressionOfferLocked(8320),"IP lock retained")
+check(available.IsProgressionOfferLocked(91000),"IP lock wins over local pass")
+check(available.IsProgressionOfferLocked(91004),"unknown dialogue locks offer")
+check(not available.IsProgressionOfferLocked(1207),"unrelated custom quest unaffected")
+check(plrCalls==1,"scope and IP short circuit")
+player.currentQuestlog[91004]=true
+check(not available.IsProgressionOfferLocked(91004),"accepted trial protected")
+player.currentQuestlog[91004]=nil
+Questie.db.char.complete[91004]=true
+check(not available.IsProgressionOfferLocked(91004,true),"historical trial protected")
+Questie.db.char.complete[91004]=nil
+check(available.SetProgressionOfferPredicate(nil),"independent IP clearing")
+check(available.IsProgressionOfferLocked(91004),"local slot survives IP clearing")
+check(not available.IsProgressionOfferLocked(91000),"local verified pass")
+check(available.SetPlainsrunningOfferPredicate(nil),"local slot reversible")
+check(not available.IsProgressionOfferLocked(91004),"no local predicate no change")
+QuestieCompat.Is335=false
+check(not available.SetPlainsrunningOfferPredicate(function() return "locked" end),"other client refused")
+print("NQ_PLAINSRUNNING_OFFER_COMPOSITION_PASS checks="..checks)
