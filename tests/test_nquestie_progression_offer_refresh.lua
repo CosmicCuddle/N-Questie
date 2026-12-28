@@ -287,6 +287,8 @@ print("STAGE4_RESTORED_ACTIVATION_PASS checks="..checks)
 -- its exact ten IDs. It cannot remove or unlock an existing IP gate.
 checks=0
 QuestieCompat.Is335=true
+-- Earlier pilot fixture marked 8320 complete; start this scenario as a new offer.
+Questie.db.char.complete[8320]=nil
 check(available.SetProgressionOfferPredicate(function(id)
     return (id==8320 or id==91000) and "locked" or "unknown"
 end),"IP slot installed")
