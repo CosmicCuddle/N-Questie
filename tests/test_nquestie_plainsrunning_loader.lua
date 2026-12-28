@@ -70,6 +70,50 @@ db.npcData[91000][N.questEnds]=full;reject(load(),"reverse index full")
 fixture();NQuestieCustomQuestData.quests[91000]=nil;reject(load(),"incomplete chain")
 print("NQ_PLAINSRUNNING_LOADER_CANDIDATE_PASS checks="..checks)
 
+-- Source admission must not roll back the unrelated, already-established
+-- custom source batch. These deliberately invented coordinates are used
+-- only in the disposable fixture, never exported or loaded by the addon.
+local sourceProject=dofile("Compat/NQuestiePlainsrunningSourceProjection.lua")
+local before=checks
+local function sourceFixture()
+    fixture()
+    db.npcKeys.minLevel=2;db.npcKeys.maxLevel=3;db.npcKeys.rank=4
+    db.npcKeys.npcFlags=5;db.npcKeys.zoneID=6;db.npcKeys.spawns=7
+    db.itemKeys={name=1,class=2,subClass=3,npcDrops=4,objectDrops=5}
+    db.npcData[91000]=nil
+    for _,id in ipairs({91000,91001,91002}) do db.itemData[id]=nil end
+    for _,id in ipairs({7726,5254,780,670,5419,5420,5421}) do db.npcData[id]={} end
+    local data=NQuestieCustomQuestData
+    data.plainsrunningSources=assert(sourceProject({verified=true,areaId=215,uiMapId=1412,physicalMap=1,x=50,y=50}))
+    data.sources={items={[920002]={name="Independent synthetic item",npcDrops={3057}}}}
+    data.quests[920001]={name="Independent synthetic quest",requiredLevel=1,questLevel=1,
+        zoneOrSort=215,requiredRaces=0,questFlags=0,startedByNpcs={3057},
+        finishedByNpcs={3057},itemObjectives={920002}}
+    return data
+end
+check(sourceProject(nil)==nil,"missing Elder point refused")
+check(sourceProject({verified=false,areaId=215,uiMapId=1412,physicalMap=1,x=50,y=50})==nil,"unverified point refused")
+check(sourceProject({verified=true,areaId=215,uiMapId=1412,physicalMap=1,x=-1,y=50})==nil,"out of bounds point refused")
+sourceFixture()
+quests=load()
+for id in pairs(manifest.quests) do check(quests[id]~=nil,"provisioned quest "..id) end
+check(db.npcData[91000] and db.npcData[91000][N.spawns][215][1][1]==50,"fixture Elder point")
+check(db.itemData[91000] and db.itemData[91001] and db.itemData[91002],"three provisioned items")
+check(not db.itemData[91003],"junk not provisioned as objective")
+check(quests[920001] and db.itemData[920002],"base batch retained")
+local function rejectSources(label)
+    local q=load()
+    for id in pairs(manifest.quests) do check(q[id]==nil,label.." "..id) end
+    check(q[2001] and q[920001] and db.itemData[920002],"unrelated base sources preserved")
+    check(not db.npcData[91000] and not db.itemData[91000] and not db.itemData[91001] and not db.itemData[91002],"no partial source provision")
+end
+sourceFixture();db.npcData[7726]=nil;rejectSources("missing loot NPC")
+sourceFixture();NQuestieCustomQuestData.quests[91007]=nil;rejectSources("incomplete pilgrimage")
+sourceFixture();NQuestieCustomQuestData.plainsrunningSources.items[920003]={name="Other",npcDrops={3057}};rejectSources("out-of-scope source")
+sourceFixture();NQuestieCustomQuestData.plainsrunningSources.items[91002].npcDrops={999999};rejectSources("unresolved drop")
+print("NQ_PLAINSRUNNING_SOURCE_ISOLATION_PASS checks="..(checks-before))
+
+
 -- Actual compiler field codecs and production raw_assert stream, operating
 -- on the admitted records rather than hand-constructed objective payloads.
 fixture()
