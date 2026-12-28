@@ -15,6 +15,10 @@ local function New(manifest)
         if (type(s.accepted)=="table" and s.accepted[id]==true) or rewarded(s,id) then
             return "protected","active-or-history"
         end
+        if type(s.accepted)~="table" or s.accepted[id]~=false
+            or type(s.rewarded)~="table" or s.rewarded[id]~=false then
+            return "locked","quest-status-unverified"
+        end
         if s.raceMask~=32 or type(s.level)~="number" or s.level~=math.floor(s.level)
             or s.level<q.minLevel or s.level>255 then return "locked","race-or-level" end
         -- A breadcrumb is optional; never require its reward for 91000.
