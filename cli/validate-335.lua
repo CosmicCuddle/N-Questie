@@ -552,7 +552,7 @@ local function loadCompatRegistry()
         -- callback has already provisioned sources. Account for only that
         -- exact inherited result in the early baseline, not as an allowed
         -- custom change. Assert the custom callback has not altered it.
-        if currentFile=="Compat/Corrections.lua" and dbName=="npcData" then
+        if PLR_FIXTURE and currentFile=="Compat/Corrections.lua" and dbName=="npcData" then
             return register(dbName,function()
                 local result=callback()
                 local early=snapshots.before.npcData
@@ -582,7 +582,8 @@ local function loadCompatRegistry()
                 -- while handling ANY registered correction. Capture the NPC
                 -- source table at this first boundary as well; otherwise the
                 -- direct insert can precede the later NPC callback snapshot.
-                for _, other in ipairs({ "npcData", "objectData", "itemData" }) do
+                local earlyTables = PLR_FIXTURE and { "npcData", "objectData", "itemData" } or { "objectData", "itemData" }
+                for _, other in ipairs(earlyTables) do
                     if not snapshots.before[other] and type(QuestieDB[other]) == "table" then
                         snapshots.before[other] = snapshot(QuestieDB[other])
                     end
