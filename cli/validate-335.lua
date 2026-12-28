@@ -548,6 +548,32 @@ local function loadCompatRegistry()
     -- immediately before the first N-Questie callback for it runs.
     local register = QuestieCompat.RegisterCorrection
     QuestieCompat.RegisterCorrection = function(dbName, callback)
+        -- The inherited compatibility NPC rename may run after a custom
+        -- callback has already provisioned sources. Account for only that
+        -- exact inherited result in the early baseline, not as an allowed
+        -- custom change. Assert the custom callback has not altered it.
+        if currentFile=="Compat/Corrections.lua" and dbName=="npcData" then
+            return register(dbName,function()
+                local result=callback()
+                local early=snapshots.before.npcData
+                if early then
+                    local db=QuestieLoader:ImportModule("QuestieDB")
+                    local key=db.npcKeys.name
+                    local row=early[27575]
+                    local current=db.npcData[27575]
+                    local patch=result[27575]
+                    check(row and current and row[key]==ser(current[key]),
+                        "inherited NPC name unchanged before compatibility correction")
+                    check(type(patch)=="table" and patch[key]=="Lord Afrasastrasz"
+                        and next(patch,key)==nil and next(patch)==key and next(result)==27575
+                        and next(result,27575)==nil,"exact inherited NPC name correction")
+                    if row and patch and patch[key]=="Lord Afrasastrasz" then
+                        row[key]=ser(patch[key])
+                    end
+                end
+                return result
+            end)
+        end
         if currentFile and currentFile:find("^Compat/NQuestie") then
             nqCallbacks = nqCallbacks + 1
             local wrapped = function()
