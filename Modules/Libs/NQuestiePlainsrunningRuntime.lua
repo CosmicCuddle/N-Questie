@@ -6,15 +6,15 @@ local function New(api,evidence,policy,offers,journey,ready)
     local world,closed,requested,scheduled,pending=false,false,false,false,false
     local epoch=0
     local state
-    local function schedule()
+    local function schedule(delay)
         if scheduled or closed or not world or not pending then return end
         scheduled=true
         local token=epoch
-        api.After(0.25,function()
+        api.After(delay or 0.25,function()
             if token~=epoch then return end
             scheduled=false
             if closed or not world or not pending then return end
-            if not ready() or not offers.RefreshProgressionOffers() then schedule();return end
+            if not ready() or not offers.RefreshProgressionOffers() then schedule(2);return end
             pending=false
             journey:RefreshProgressionSuggestions()
         end)
@@ -26,8 +26,8 @@ local function New(api,evidence,policy,offers,journey,ready)
     local function request()
         evidence.InvalidateRewards()
         requested=false
-        local ok=pcall(api.QueryQuestsCompleted)
-        requested=ok
+        local ok,result=pcall(api.QueryQuestsCompleted)
+        requested=ok and result~=false
         refresh()
     end
     function owner.OnEvent(event)
