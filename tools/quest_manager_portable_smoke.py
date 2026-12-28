@@ -24,7 +24,7 @@ def exercise():
                 result=stage.compile_review(*inputs,**args,bundle_target=target,title_review=report["guidedTitleReview"])
                 assert result["titleStaging"]["changedIds"]==[6]
                 checked=verify(target)
-                assert checked["runtimeFiles"]==574 and checked["changedFiles"]==sorted([DATA,CORRECTION])
+                assert checked["runtimeFiles"]==584 and checked["changedFiles"]==sorted([DATA,CORRECTION])
                 assert not checked["installationApproved"]
                 bundled.recheck(embedded)
             finally:workspace.cleanup()

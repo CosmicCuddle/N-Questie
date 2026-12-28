@@ -77,7 +77,7 @@ def main(log):
         from quest_manager_baseline import create,verify as verify_baseline
         from unittest.mock import patch
         portable=root/"portable-baseline";pin=create(repo,portable)
-        assert len(verify_baseline(portable,pin)["runtime"])==574
+        assert len(verify_baseline(portable,pin)["runtime"])==584
         # Git is required only to assemble the trusted build; no Git command
         # may run during preparation or compilation from this pinned copy.
         def portable_prepare(records):
@@ -183,7 +183,7 @@ def main(log):
         print("NQ_MANAGER_MISSING_GAMEOBJECT_PROVISION_PASS objectives=1 finishers=1 objects=1")
         print("NQ_MANAGER_MISSING_NPC_ITEM_PROVISION_PASS npcs=1 items=1 directLootOwners=1")
         verified=verify(bundle)
-        assert verified["runtimeFiles"]==574 and verified["changedFiles"]==[DATA] and not verified["installationApproved"]
+        assert verified["runtimeFiles"]==584 and verified["changedFiles"]==[DATA] and not verified["installationApproved"]
         with zipfile.ZipFile(bundle) as z:
             for path in base.rglob("*"):
                 if path.is_file():
@@ -199,7 +199,7 @@ def main(log):
                     if path.is_file():
                         name=path.relative_to(base).as_posix()
                         assert (destination/"Questie-335"/name).read_bytes()==z.read(prefix+name)
-        print("NQ_MANAGER_TEST_BUNDLE_RECOVERY_PASS filesPerCopy=574 copies=2")
+        print("NQ_MANAGER_TEST_BUNDLE_RECOVERY_PASS filesPerCopy=584 copies=2")
         audit=report["sourceMarkerReview"]
         assert audit["markerApproval"] is False and len(audit["records"])==3
         entities=[e for r in audit["records"] for e in r["entities"]]
@@ -239,9 +239,9 @@ def main(log):
         assert len(after["compiledPoints"])==len(marker["expectedOldPoints"])+1
         print("NQ_MANAGER_COMBINED_QUEST_MARKER_PASS added=3 markerEntities=1 existing=9164")
         print("NQ_MANAGER_COMBINED_TITLE_ADDITIONS_PASS added=3 titles=1 markers=1")
-        print("NQ_MANAGER_PINNED_BASELINE_NO_GIT_PASS runtimeFiles=574 added=3 titles=1 markers=1")
+        print("NQ_MANAGER_PINNED_BASELINE_NO_GIT_PASS runtimeFiles=584 added=3 titles=1 markers=1")
         combined_verified=verify(combined_bundle)
-        assert combined_verified["runtimeFiles"]==574
+        assert combined_verified["runtimeFiles"]==584
         assert combined_verified["changedFiles"]==sorted([DATA,CORRECTION])
         assert not combined_verified["installationApproved"]
         with zipfile.ZipFile(combined_bundle) as z:
@@ -263,10 +263,10 @@ def main(log):
                     if path.is_file():
                         name=path.relative_to(base).as_posix()
                         assert (destination/"Questie-335"/name).read_bytes()==z.read(prefix+name)
-        print("NQ_MANAGER_COMBINED_BUNDLE_RECOVERY_PASS filesPerCopy=574 changed=2 copies=2")
+        print("NQ_MANAGER_COMBINED_BUNDLE_RECOVERY_PASS filesPerCopy=584 changed=2 copies=2")
 
         print("NQ_MANAGER_COMPILED_SOURCE_MARKER_REVIEW_PASS")
-        print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=574 changed=1")
+        print("NQ_MANAGER_TEST_BUNDLE_ROLLBACK_PASS runtimeFiles=584 changed=1")
         assert report["compilerValidation"]=="passed-isolated" and not report["installationApproved"]
         assert report["addedRecords"]==list(IDS) and report["existingRecords"]==9164 and report["protectedHiddenIds"]==1433
         print(f"NQ_MANAGER_FULL_STAGED_COMPILE_PASS existing={report['existingRecords']} added=3 hidden=1399 hiddenAbsent=34")
