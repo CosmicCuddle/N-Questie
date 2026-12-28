@@ -32,7 +32,7 @@ local function New(manifest)
         if q.dialogueGate then
             local parent=q.dialogueGate.parent
             local parentKnown=rewarded(s,parent)
-                or (type(s.accepted)=="table" and s.accepted[parent]==true)
+                or (type(s.activeOrComplete)=="table" and s.activeOrComplete[parent]==true)
             if not parentKnown then return "locked","parent-unverified-or-missing" end
             -- Only an explicitly verified, current native offer for this exact
             -- quest is sufficient here. Never infer a persisted receipt from
