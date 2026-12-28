@@ -4,6 +4,8 @@ local count=0
 local function equal(a,b) count=count+1;assert(a==b,tostring(a).." ~= "..tostring(b)) end
 local function status(id,s) return (policy.Evaluate(id,s)) end
 local s={raceMask=32,level=39,accepted={[91000]=false},rewarded={[91000]=false},nativeOffers={},objectiveComplete={}}
+equal(status(91100,s),"locked")
+for id in pairs(manifest.quests) do s.accepted[id]=false;s.rewarded[id]=false end
 equal(status(91100,s),"not-blocked")
 equal(status(91000,s),"not-blocked")
 equal(status(91001,s),"locked")
